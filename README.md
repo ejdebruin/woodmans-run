@@ -47,11 +47,17 @@ The app strips copied checkboxes, bullets, and serving scale controls. When buil
 
 The server caches ingredient names from [TheMealDB](https://www.themealdb.com/api.php) for its lifetime. A small built-in pantry works if the catalog is unavailable. Suggestions run in your browser. Only recipe searches send the dish name to TheMealDB. The integration uses the development key by default. For deployment, review [the service terms](https://www.themealdb.com/terms_of_use.php) and configure `MEALDB_KEY` on the server.
 
-Matching is a suggestion based on the product title and store ranking. The app does not validate dietary restrictions, inventory, or current placement. Saved lists keep their original results until you rebuild.
+Matching is a suggestion based on the product title and store ranking. The app does not validate dietary restrictions, inventory, or current placement.
+
+### Edit a list
+
+**Edit ingredients** builds a separate list. For the same ZIP, the app reuses saved products, alternatives, locations and prices when the search term stays the same. Unchanged rows keep their checkmarks and purchase quantities. Changing an amount recalculates the estimate and clears that row’s checkmark and quantity override.
+
+Removing or reordering items can skip Woodman’s entirely. New search terms and failed searches require a lookup. If the ZIP changes or Woodman’s returns a different store during a lookup, the app searches the whole list again. Select **Refresh all products and prices** when editing to start a fresh lookup for every item.
 
 ### Price estimates
 
-Each new search saves the displayed price with each product option, including alternatives in **Change**. Sale items show the original price crossed out. Reopening a list uses the saved prices. Rebuild older lists to fetch prices or refresh an estimate.
+Each new search saves the displayed price with each product option, including alternatives in **Change**. Sale items show the original price crossed out. Reopening a list uses the saved prices. Use **Refresh all products and prices** when editing older lists to fetch current prices.
 
 **Estimated total** includes the selected products, while **Picked up** includes only checked items. These are estimates before taxes and fees. [Woodman’s online prices may differ from in-store prices](https://www.woodmans-food.com/frequently-asked-questions/).
 
@@ -140,7 +146,7 @@ For compatibility, setting `CLOUDFLARE_ACCESS_CONFIG` alone selects Cloudflare m
 ## Implementation plan and data flow
 
 1. **Parse** in `ingredients.py`. Preserve the recipe text and remove common quantities, units, and preparation notes from search terms.
-2. **Find the store and search** in `woodmans.py`. Playwright opens an isolated Chromium session per list, submits the ZIP, selects In-Store and checks the branch before reading visible result cards. Search once per distinct term, sequentially. Stop on a store change or repeated search failures. The storefront can change, so keep its selectors and product parsing here.
+2. **Find the store and search** in `woodmans.py`. When a lookup is needed, Playwright opens an isolated Chromium session, submits the ZIP, selects In-Store and checks the branch before reading visible result cards. Search once per distinct uncached term, sequentially. Stop on a store change or repeated search failures. The storefront can change, so keep its selectors and product parsing here.
 3. **Build and save** in `app.py`. Flask streams newline-delimited JSON through Waitress with up to two active builds. Rank up to ten product cards and offer up to six options. The browser shows progress and keeps uncertain items for review. A successful build remembers the ZIP. Accounts store password hashes, ZIPs and lists in `instance/lists.sqlite3`. The session signing key is in `instance/session.key`. Keep both private and out of Git.
 4. **Shop and export** in `templates/`, `static/` and `offline.py`. Online photos load from the product source. The offline exporter accepts only the expected Instacart thumbnail path and embeds small JPEGs when available. The illustration is original generated artwork. The locally bundled Fraunces and DM Sans fonts include their licenses in `static/`.
 
@@ -153,7 +159,7 @@ The Python server receives the recipe. ShopWoodman’s receives the ZIP and sear
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Run the separate paste, autocomplete and price tests with `node --test tests/*.test.mjs` using Node 24. The app itself does not require Node.
+Run the separate paste, autocomplete, list cache and price tests with `node --test tests/*.test.mjs` using Node 24. The app itself does not require Node.
 
 The default suite uses isolated temporary databases and skips live access. To include a real Madison ZIP lookup, flour and garlic searches, and a thumbnail check, run the following.
 

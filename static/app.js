@@ -1,5 +1,6 @@
-import {completionParts, corrections, formatPaste, pantry, suggest, thumbnailPosition} from "./ingredients.js";
+import {completionParts, corrections, formatPaste, ingredientRows, pantry, suggest, thumbnailPosition} from "./ingredients.js?v=2";
 import {estimate, quote, selected} from "./pricing.js";
+import {listCache} from "./list-cache.js";
 
 const $ = selector => document.querySelector(selector);
 const recipe = $("#recipe"), zip = $("#zip"), title = $("#title"), modal = $("#modal");
@@ -8,6 +9,7 @@ const accessLogin = $("#account").hasAttribute("data-access");
 const googleOnly = $("#account").hasAttribute("data-google-only");
 let profile = {user: null, lists: []};
 let trip, searching = false, recipeOrder = false;
+let editCache;
 let pendingSave = Promise.resolve();
 
 function node(tag, text, className) {
@@ -99,8 +101,14 @@ function positionSuggestions(reveal = false) {
   suggestions.style.top = (flip ? bottom - line - suggestions.offsetHeight : bottom) + "px";
 }
 
-recipe.addEventListener("scroll", positionSuggestions);
-new ResizeObserver(positionSuggestions).observe(recipe);
+const rows = $("#ingredient-rows");
+function alignRows() {
+  rows.style.width = recipe.clientWidth + "px";
+  rows.style.transform = `translateY(${-recipe.scrollTop}px)`;
+  positionSuggestions();
+}
+recipe.addEventListener("scroll", alignRows);
+new ResizeObserver(alignRows).observe(recipe);
 window.addEventListener("scroll", positionSuggestions);
 window.visualViewport?.addEventListener("resize", positionSuggestions);
 window.visualViewport?.addEventListener("scroll", positionSuggestions);
@@ -247,6 +255,7 @@ $("#find").onclick = () => {
         const select = action(dish.name, () => {
           if (recipe.value.trim() && !confirm("Replace the current ingredients with this recipe?")) return;
           recipe.value = dish.lines.join("\n");
+          setEditCache(null);
           title.value = dish.name.slice(0, title.maxLength);
           recipe.scrollTop = 0;
           updateCount();
@@ -263,30 +272,89 @@ $("#find").onclick = () => {
   };
 };
 
+function deleteIngredient({start, end}, index, keyboard) {
+  const scroll = recipe.scrollTop;
+  recipe.setRangeText("", start, end, "preserve");
+  if (!recipe.value.trim()) recipe.value = "";
+  recipe.scrollTop = scroll;
+  updateCount();
+  if (keyboard) {
+    const buttons = rows.querySelectorAll("button");
+    (buttons[index] || buttons[buttons.length - 1] || recipe).focus();
+  }
+}
+
+// Mirror the textarea's wrapping so each button stays on its ingredient's first line.
+function renderIngredientRows() {
+  const fragment = document.createDocumentFragment();
+  let count = 0;
+  for (const row of ingredientRows(recipe.value)) {
+    const block = node("div");
+    block.append(node("span", row.line));
+    if (row.line.trim()) {
+      const index = count++;
+      const button = action("Delete", event => deleteIngredient(row, index, event.detail === 0));
+      button.type = "button";
+      button.setAttribute("aria-label", "Delete " + row.line.trim());
+      block.append(button);
+    }
+    fragment.append(block);
+  }
+  rows.replaceChildren(fragment);
+  alignRows();
+  return count;
+}
+
+// Keyboard focus can move to a button outside the textarea's visible area.
+rows.addEventListener("focusin", event => {
+  if (!event.target.matches(":focus-visible")) return;
+  const button = event.target.getBoundingClientRect();
+  const box = recipe.getBoundingClientRect();
+  if (button.top < box.top) recipe.scrollTop += button.top - box.top;
+  if (button.bottom > box.bottom) recipe.scrollTop += button.bottom - box.bottom;
+  alignRows();
+});
+
 function updateCount() {
   reviewingPaste = false;
   dismissSuggestions();
   message("#hint", "");
-  const count = recipe.value.split(/\n/).filter(line => line.trim()).length;
+  const count = renderIngredientRows();
   $("#count").textContent = count + (count === 1 ? " ingredient" : " ingredients");
   $("#clear").disabled = !recipe.value;
   recipe.setCustomValidity("");
 }
 $("#clear").onclick = () => {
   recipe.value = "";
+  setEditCache(null);
   updateCount();
   recipe.focus();
 };
 $("#sample").onclick = () => {
   if (recipe.value.trim() && !confirm("Replace these ingredients with the sample?")) return;
+  setEditCache(null);
   recipe.value = "2 cups all-purpose flour\n1 tbsp baking powder\n2 tbsp sugar\n2 large eggs\n1 ½ cups whole milk\n3 tbsp unsalted butter, melted";
   title.value = "Sunday pancakes";
   updateCount();
 };
 
+function setEditCache(cache) {
+  editCache = cache;
+  $("#refresh-all").checked = false;
+  showRefreshOption();
+}
+function showRefreshOption() {
+  $("#refresh-option").hidden = !editCache || editCache.request.zip !== zip.value;
+}
+zip.addEventListener("input", showRefreshOption);
+
 function editor(clear = false) {
   if (clear) recipe.value = title.value = "";
   zip.value = clear ? profile.zip || "" : trip?.zip || zip.value;
+  // If the store lookup failed before returning a branch, retry with the
+  // original snapshot instead of discarding all successful searches.
+  if (clear || trip.store) setEditCache(clear ? null : listCache(trip));
+  else showRefreshOption();
   updateCount();
   trip = null;
   $("#trip").hidden = true;
@@ -302,6 +370,7 @@ $("#edit").onclick = () => {
 
 async function setProfile(data) {
   await pendingSave;
+  setEditCache(null);
   if ((accessLogin || googleOnly) && !data.user) throw new Error("Couldn’t load your account. Refresh to try again.");
   profile = data.user ? data : JSON.parse(localStorage.getItem("guest") || '{"lists":[]}');
   $("#account span").textContent = profile.user || "Sign in";
@@ -928,13 +997,17 @@ $("#recipe-form").onsubmit = async event => {
   let finished = false;
   try {
     await pendingSave;
-    const response = await request("build", {zip: zip.value, recipe: recipe.value});
+    const cache = !$("#refresh-all").checked && editCache?.request.zip === zip.value ? editCache : null;
+    const response = await request("build", {zip: zip.value, recipe: recipe.value, reuse: cache?.request});
     for await (const data of events(response)) {
       if (data.id) {
         trip = {...data, name: title.value.trim() || "Shopping list", recipe: recipe.value, created: Date.now()};
         showTrip();
-      } else if (data.store) trip.store = data.store;
-      else if (data.query) {
+      } else if (data.store) {
+        trip.store = data.store;
+        cache?.restore(trip);
+        setEditCache(null);
+      } else if (data.query) {
         for (const item of trip.items.filter(it => it.query === data.query)) {
           Object.assign(item, data, {index: data.matched ? 0 : -1});
         }

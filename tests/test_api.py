@@ -39,6 +39,61 @@ def test_build(server, monkeypatch):
     assert results[-1]["done"]
 
 
+def test_rebuild_uses_no_search_slot_for_cached_queries(server, monkeypatch):
+    monkeypatch.setattr(app, "slots", None)
+    client = server.test_client()
+    reuse = dict(zip="53704", store="Madison", queries=["garlic", "all-purpose flour", "rice"])
+    results = events(client.post("/api/build", json=dict(
+        zip="53704", recipe="1 lb flour\n2 lb flour\ngarlic", reuse=reuse)))
+    assert results[1:] == [{"store": "Madison"}, {"done": True}]
+    flour, garlic = results[0]["items"]
+    assert flour["sources"] == ["1 lb flour", "2 lb flour"]
+    assert flour["need"] == {"unit": "lb", "amount": 3}
+    assert garlic["query"] == "garlic"
+
+
+@pytest.mark.parametrize("branch", ["Madison", "Other store"])
+def test_rebuild_searches_only_missing_queries_at_same_store(server, monkeypatch, branch):
+    from unittest.mock import MagicMock
+    import woodmans
+
+    searched = []
+    def search(page, query, store):
+        searched.append(query)
+        return [{"name": query}]
+
+    monkeypatch.setattr(woodmans, "sync_playwright", MagicMock())
+    monkeypatch.setattr(woodmans, "choose_store", lambda page, zipcode: branch)
+    monkeypatch.setattr(woodmans, "search", search)
+    reuse = dict(zip="53704", store="Madison", queries=["vegetable oil", "garlic", "milk"])
+    results = events(server.test_client().post("/api/build", json=dict(
+        zip="53704", recipe="garlic\nneutral oil\nrice\nrice\neggs", reuse=reuse)))
+    assert results[1] == {"store": branch}
+    assert searched == (["rice", "eggs"] if branch == "Madison"
+                        else ["rice", "eggs", "garlic", "vegetable oil"])
+    assert [event["query"] for event in results[2:-1]] == searched
+    assert results[-1]["done"]
+
+
+@pytest.mark.parametrize("reuse", [
+    dict(zip="53711", store="Other", queries=["garlic"]),
+    dict(zip="53704", store="", queries=["garlic"]),
+    dict(zip="53704", store="Madison", queries=[{}]),
+    None,
+])
+def test_rebuild_ignores_invalid_or_different_zip_cache(server, monkeypatch, reuse):
+    def fake(zipcode, queries):
+        assert queries == ["garlic"]
+        yield {"store": "Madison"}
+        yield {"query": "garlic", "choices": []}
+
+    monkeypatch.setattr(app, "lookup", fake)
+    results = events(server.test_client().post("/api/build", json=dict(
+        zip="53704", recipe="garlic", reuse=reuse)))
+    assert results[2]["query"] == "garlic"
+    assert results[-1]["done"]
+
+
 def test_account_sync_and_isolation(server, monkeypatch):
     first = server.test_client()
     second = server.test_client()
