@@ -1,4 +1,4 @@
-import {corrections, formatPaste, pantry, suggest} from "./ingredients.js";
+import {completionParts, corrections, formatPaste, pantry, suggest, thumbnailPosition} from "./ingredients.js";
 
 const $ = selector => document.querySelector(selector);
 const recipe = $("#recipe"), zip = $("#zip"), title = $("#title"), modal = $("#modal");
@@ -45,42 +45,112 @@ async function request(path, body) {
 }
 
 const suggestions = $("#suggestions");
+const meter = $("#line-meter");
 let names = pantry, highlight = -1, reviewingPaste = false;
+let dismissed = false;
+let menuAnchor = 0;
 request("ingredients").then(response => response.json()).then(catalog => {
   const known = new Set(pantry.map(name => name.replaceAll("-", " ")));
   names = pantry.concat(catalog.filter(name => !known.has(name.replaceAll("-", " "))));
-  if (document.activeElement === recipe) complete();
+  if (document.activeElement === recipe && !dismissed && highlight < 0) complete();
 }).catch(() => { /* The local pantry still works when the catalog is offline. */ });
 
 function dismissSuggestions() {
+  dismissed = true;
   highlight = -1;
   suggestions.replaceChildren();
   suggestions.hidden = true;
   recipe.removeAttribute("aria-activedescendant");
 }
 
+function positionSuggestions(reveal = false) {
+  if (suggestions.hidden) return;
+  // Mirror just the text before the caret to measure wrapped lines and scrolling.
+  const style = getComputedStyle(recipe);
+  const line = parseFloat(style.lineHeight);
+  meter.style.font = style.font;
+  meter.style.lineHeight = style.lineHeight;
+  meter.style.width = recipe.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + "px";
+  meter.textContent = recipe.value.slice(0, menuAnchor) || " ";
+  const baseline = parseFloat(style.paddingTop) + meter.scrollHeight;
+  // A multiline paste may put the caret far below the first suggested fix.
+  // Reveal that line once without fighting subsequent manual scrolling.
+  if (reveal === true) {
+    const minScroll = baseline - recipe.clientHeight;
+    const maxScroll = baseline - line;
+    recipe.scrollTop = Math.max(minScroll, Math.min(recipe.scrollTop, maxScroll));
+  }
+  const bottom = baseline - recipe.scrollTop;
+  if (bottom <= 0 || bottom - line >= recipe.clientHeight) return dismissSuggestions();
+
+  const rect = recipe.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const visibleTop = viewport?.offsetTop || 0;
+  const visibleBottom = visibleTop + (viewport?.height || window.innerHeight);
+  const below = visibleBottom - (rect.top + bottom) - 10;
+  const above = rect.top + bottom - line - visibleTop - 10;
+  const flip = below < suggestions.scrollHeight + 2 && above > below;
+  suggestions.style.maxHeight = Math.max(48, flip ? above : below) + "px";
+  suggestions.style.top = (flip ? bottom - line - suggestions.offsetHeight : bottom) + "px";
+}
+
+recipe.addEventListener("scroll", positionSuggestions);
+new ResizeObserver(positionSuggestions).observe(recipe);
+window.addEventListener("scroll", positionSuggestions);
+window.visualViewport?.addEventListener("resize", positionSuggestions);
+window.visualViewport?.addEventListener("scroll", positionSuggestions);
+recipe.addEventListener("blur", dismissSuggestions);
+suggestions.addEventListener("pointerdown", event => event.preventDefault());
+
+function renderMatch(option, match, first) {
+  const icon = node("span", "", "match-icon");
+  icon.setAttribute("aria-hidden", "true");
+  const position = first && thumbnailPosition(match.name);
+  if (position) {
+    icon.classList.add("photo");
+    icon.style.backgroundPosition = position;
+  }
+  const label = node("span");
+  const typed = recipe.value.slice(match.start, recipe.selectionStart);
+  if (match.original) {
+    label.append(node("strong", match.name), node("del", match.original));
+    option.setAttribute("aria-label", "Replace " + match.original + " with " + match.name);
+  } else {
+    const [prefix, middle, suffix] = completionParts(match.name, typed);
+    label.append(node("strong", prefix), middle, node("strong", suffix));
+    option.setAttribute("aria-label", match.name);
+  }
+  option.append(icon, label);
+}
+
 function complete() {
   dismissSuggestions();
+  dismissed = false;
   if (recipe.selectionStart !== recipe.selectionEnd) return;
   const fixes = reviewingPaste ? corrections(recipe.value, names) : [];
   const matches = fixes.length ? fixes : suggest(recipe.value, recipe.selectionStart, names);
   for (const [i, match] of matches.entries()) {
-    const label = match.original ? match.original + " → " + match.name : match.name;
-    const option = action(label, () => {
+    const option = node("div");
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", "false");
+    renderMatch(option, match, i === 0);
+    option.onclick = () => {
       recipe.setRangeText(match.name, match.start, match.end, "end");
-      recipe.focus();
+      recipe.focus({preventScroll: true});
       updateCount();
       if (match.original) {
         reviewingPaste = true;
         complete();
       }
-    });
-    option.type = "button";
+    };
     option.id = "match-" + i;
-    option.onmousedown = event => event.preventDefault();
     suggestions.append(option);
   }
-  suggestions.hidden = !matches.length;
+  if (!matches.length) return;
+  menuAnchor = fixes.length ? fixes[0].end : recipe.selectionStart;
+  suggestions.hidden = false;
+  suggestions.scrollTop = 0;
+  positionSuggestions(true);
 }
 
 recipe.onkeydown = event => {
@@ -92,9 +162,10 @@ recipe.onkeydown = event => {
     choices[highlight].click();
   } else if (event.key === "ArrowDown" || (event.key === "ArrowUp" && highlight >= 0)) {
     event.preventDefault();
-    choices[highlight]?.classList.remove("active");
+    choices[highlight]?.setAttribute("aria-selected", "false");
     highlight = (highlight + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
-    choices[highlight].classList.add("active");
+    choices[highlight].setAttribute("aria-selected", "true");
+    choices[highlight].scrollIntoView({block: "nearest"});
     recipe.setAttribute("aria-activedescendant", choices[highlight].id);
   } else if (event.key.startsWith("Arrow") || ["Home", "End"].includes(event.key)) {
     dismissSuggestions();

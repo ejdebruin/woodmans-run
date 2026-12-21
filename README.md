@@ -29,7 +29,9 @@ On macOS or Linux, create the environment with `python3 -m venv .venv`, then use
 3. Check product names and package sizes. Use **Change** to pick another product or **Review** for uncertain results. A switch updates the photo and location. Some products only show a department such as Produce or Dairy. Missing locations stay blank or are labeled unavailable.
 4. Shop in aisle order or select **Recipe order**. Check off products as you go. **Edit ingredients** lets you rebuild a separate list. **My lists** reopens a saved list, including the selected products and checks.
 
-Start an ingredient name to see suggestions. Tap a suggestion or use the down arrow and Enter. Pasting a list can also show spelling fixes for several lines. You choose which fixes to apply. The app keeps the amounts and allows free text.
+Start an ingredient name to open a dropdown at the current line. Bold text shows the suggested additions. Tap a row or use the arrow keys and Enter. Escape closes the dropdown. Enter without a highlighted row starts a new line. When you paste a recipe, spelling suggestions show the original word crossed out. You choose which fixes to apply. The app keeps the amounts and allows free text.
+
+Autocomplete uses locally bundled, generated ingredient thumbnails for common foods. The shopping list uses the selected product photos from the store.
 
 The app strips copied checkboxes, bullets, and serving scale controls. When building the list, it converts generic terms to shopping defaults. For example, “neutral oil” becomes “vegetable oil”, “flour” becomes “all-purpose flour”, and “sugar” becomes “granulated sugar”. Specific choices like avocado oil and brown sugar stay unchanged. Use **Edit ingredients** to see the original wording or specify a different ingredient. The mappings live in `ingredients.py`.
 
