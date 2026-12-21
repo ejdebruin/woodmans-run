@@ -11,7 +11,10 @@ from flask import Flask, Response, abort, g, jsonify, render_template, request, 
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ingredients import parse_recipe, rank
+from identities import configure_google, flag, resolve_user
+from sharing import install_sharing, valid_items, visible_lists
 from offline import photos
+from pricing import purchase_need
 from recipes import RecipeServiceError, ingredient_names, recipes_by_name
 from woodmans import LookupProblem, lookup, search_url
 
@@ -23,10 +26,11 @@ def database():
     if "db" not in g:
         g.db = sqlite3.connect(Path(g.root) / "lists.sqlite3")
         g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys=ON")
     return g.db
 
 
-def create_app(instance=None):
+def create_app(instance=None, *, access_config=None, auth_mode=None, auto_create=None):
     app = Flask(__name__, instance_path=instance)
     root = Path(app.instance_path)
     root.mkdir(exist_ok=True, parents=True)
@@ -36,6 +40,22 @@ def create_app(instance=None):
     app.config.update(SECRET_KEY=key.read_bytes(), MAX_CONTENT_LENGTH=512 * 1024,
                       SESSION_COOKIE_SAMESITE="Lax",
                       SESSION_COOKIE_SECURE=os.getenv("HTTPS_ONLY") == "1")
+    mode = auth_mode or ("cloudflare" if access_config is not None else os.getenv("AUTH_MODE", "local"))
+    if mode not in {"local", "google", "cloudflare"}:
+        raise ValueError("AUTH_MODE must be local, google or cloudflare.")
+    if auto_create is None:
+        auto_create = flag("AUTO_CREATE_ACCOUNTS")
+    local = mode == "local" or (mode == "google" and flag("ALLOW_LOCAL_LOGIN"))
+    access = google = None
+
+    def resolve(identity, accounts):
+        return resolve_user(database(), identity, accounts, auto_create)
+
+    if mode == "cloudflare":
+        from cloudflare_access import CloudflareAccess
+        access = CloudflareAccess(access_config or os.environ["CLOUDFLARE_ACCESS_CONFIG"])
+    elif mode == "google":
+        google = configure_google(app, resolve)
 
     @app.before_request
     def prepare():
@@ -45,6 +65,24 @@ def create_app(instance=None):
                 abort(403)
             if not isinstance(request.json, dict):
                 abort(400)
+        g.user = None
+        if request.endpoint == "static":
+            if access:
+                access.identity()
+            return
+        if access:
+            g.user = resolve(access.identity(), access.accounts)
+        elif google and "google" in session:
+            g.user = google()
+        elif local:
+            g.user = session.get("user")
+        if not local and not g.user and request.path.startswith("/api/"):
+            abort(401)
+        if g.user and request.path.startswith("/api/") and request.endpoint not in (
+                "profile", "onboard", "account", "ingredients"):
+            row = database().execute("SELECT zip FROM users WHERE username=?", (g.user,)).fetchone()
+            if not row or not row[0]:
+                return jsonify(error="Enter your store ZIP before shopping."), 409
 
     @app.teardown_appcontext
     def close_db(_):
@@ -57,15 +95,26 @@ def create_app(instance=None):
             CREATE TABLE IF NOT EXISTS users (
                 username TEXT PRIMARY KEY, password TEXT NOT NULL, zip TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS identities (
+                issuer TEXT NOT NULL, subject TEXT NOT NULL,
+                username TEXT NOT NULL REFERENCES users(username),
+                PRIMARY KEY (issuer, subject)
+            );
             CREATE TABLE IF NOT EXISTS user_settings (
                 username TEXT PRIMARY KEY REFERENCES users(username),
-                merge_ingredients INTEGER NOT NULL DEFAULT 1
+                merge_ingredients INTEGER NOT NULL DEFAULT 1,
+                show_prices INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE IF NOT EXISTS lists (
                 username TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
                 PRIMARY KEY (username, id)
             );
         """)
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if "show_prices" not in {col["name"] for col in db.execute("PRAGMA table_info(user_settings)")}:
+                db.execute("ALTER TABLE user_settings ADD COLUMN show_prices INTEGER NOT NULL DEFAULT 1")
+        install_sharing(app, database)
 
     @app.after_request
     def headers(response):
@@ -75,13 +124,15 @@ def create_app(instance=None):
             "https://shopwoodmans.com https://d2lnr5mha7bycj.cloudfront.net; "
             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
-        if request.path.startswith("/api/"):
+        if request.endpoint != "static":
             response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/")
     def home():
-        return render_template("index.html")
+        return render_template("index.html", access_user=g.user if access else None,
+                               google_login=bool(google), local_login=local,
+                               google_required=bool(google and not local and not g.user))
 
     @app.errorhandler(RecipeServiceError)
     def recipe_error(_):
@@ -100,17 +151,31 @@ def create_app(instance=None):
 
     @app.get("/api/profile")
     def profile():
-        user = session.get("user")
+        user = g.user
         row = database().execute("SELECT zip FROM users WHERE username=?", (user,)).fetchone()
         if not row:
             return jsonify(user=None)
-        rows = database().execute("SELECT data FROM lists WHERE username=? ORDER BY rowid DESC", (user,))
-        return jsonify(user=user, zip=row[0], lists=[json.loads(entry[0]) for entry in rows])
+        return jsonify(user=user, zip=row[0], lists=visible_lists(database(), user) if row[0] else [],
+                       **price_preference())
+
+    @app.post("/api/onboard")
+    def onboard():
+        if not g.user or request.json.get("user") != g.user:
+            abort(401)
+        zipcode = request.json.get("zip")
+        if not isinstance(zipcode, str) or not ZIP.fullmatch(zipcode):
+            return jsonify(error="Enter a 5-digit ZIP code."), 400
+        with database() as db:
+            db.execute("UPDATE users SET zip=? WHERE username=? AND zip=''", (zipcode, g.user))
+        return profile()
 
     @app.post("/api/account/<action>")
     def account(action):
+        if access or (not local and action != "logout"):
+            abort(403, "This site uses external sign-in.")
         if action == "logout":
             session.clear()
+            g.user = None
             return profile()
         name = request.json.get("user")
         password = request.json.get("password")
@@ -132,17 +197,17 @@ def create_app(instance=None):
                 return jsonify(error="That username is taken."), 409
         elif action == "login":
             row = db.execute("SELECT password FROM users WHERE username=?", (name,)).fetchone()
-            if not row or not check_password_hash(row[0], password):
+            if not row or not row[0] or not check_password_hash(row[0], password):
                 return jsonify(error="Check your username and password."), 401
         else:
             abort(404)
         session.clear()
-        session["user"] = name
+        g.user = session["user"] = name
         session.permanent = True
         return profile()
 
     def merge_enabled():
-        user = session.get("user")
+        user = g.user
         if not user:
             return True
         row = database().execute(
@@ -150,38 +215,52 @@ def create_app(instance=None):
         ).fetchone()
         return row is None or bool(row[0])
 
+    def price_preference():
+        row = database().execute(
+            "SELECT show_prices FROM user_settings WHERE username=?", (g.user,)
+        ).fetchone()
+        # Profiles and settings created before pricing use the default (visible).
+        return {"showPrices": False} if row and not row[0] else {}
+
     @app.route("/api/settings", methods=["GET", "POST"])
     def settings():
-        user = session.get("user")
+        user = g.user
         if not user or (request.method == "POST" and request.json.get("user") != user):
             return jsonify(error="Sign in again to change settings."), 401
         if request.method == "POST":
-            enabled = request.json.get("mergeIngredients")
-            if not isinstance(enabled, bool):
-                return jsonify(error="Select whether to merge ingredients."), 400
+            fields = ("mergeIngredients", "showPrices")
+            if not any(k in request.json for k in fields) or any(
+                    k in request.json and not isinstance(request.json[k], bool) for k in fields):
+                return jsonify(error="Choose a valid setting."), 400
             with database() as db:
+                db.execute("INSERT OR IGNORE INTO user_settings (username) VALUES (?)", (user,))
                 db.execute(
-                    "INSERT INTO user_settings (username, merge_ingredients) VALUES (?, ?) "
-                    "ON CONFLICT(username) DO UPDATE SET merge_ingredients=excluded.merge_ingredients",
-                    (user, enabled))
-        return jsonify(mergeIngredients=merge_enabled())
+                    "UPDATE user_settings SET merge_ingredients=COALESCE(?,merge_ingredients), "
+                    "show_prices=COALESCE(?,show_prices) WHERE username=?",
+                    (request.json.get("mergeIngredients"), request.json.get("showPrices"), user))
+        return jsonify(mergeIngredients=merge_enabled(), **price_preference())
 
     @app.post("/api/lists/<list_id>")
     def save(list_id):
-        user = session.get("user")
+        user = g.user
         if not user or user != request.json.get("user"):
             return jsonify(error="Sign in again to save changes."), 401
         if not re.fullmatch("[0-9a-f]{24}", list_id):
             abort(400)
         doc = request.json.get("list")
         with database() as db:
+            db.execute("BEGIN IMMEDIATE")
             if doc is None:
                 db.execute("DELETE FROM lists WHERE username=? AND id=?", (user, list_id))
             else:
-                if (not isinstance(doc, dict) or doc.get("id") != list_id
-                        or not isinstance(doc.get("items"), list) or not 1 <= len(doc["items"]) <= 40
+                if (not isinstance(doc, dict) or "sharing" in doc or doc.get("id") != list_id
+                        or not valid_items(doc.get("items"))
+                        or not all(isinstance(doc.get(key, ""), str) for key in ("recipe", "store", "name"))
                         or not isinstance(doc.get("zip"), str) or not ZIP.fullmatch(doc["zip"])):
                     abort(400)
+                if db.execute("SELECT 1 FROM list_members WHERE owner=? AND list_id=?",
+                              (user, list_id)).fetchone():
+                    return jsonify(error="Reopen this shared list to make changes."), 409
                 db.execute("INSERT INTO lists VALUES (?,?,?) ON CONFLICT(username,id) "
                            "DO UPDATE SET data=excluded.data", (user, list_id, json.dumps(doc)))
                 if request.json.get("rememberZip") and doc.get("store"):
@@ -191,9 +270,9 @@ def create_app(instance=None):
     @app.post("/api/build")
     def build():
         zipcode = request.json.get("zip")
-        if not zipcode and session.get("user"):
+        if not zipcode and g.user:
             zipcode = database().execute("SELECT zip FROM users WHERE username=?",
-                                         (session["user"],)).fetchone()[0]
+                                         (g.user,)).fetchone()[0]
         if not isinstance(zipcode, str) or not ZIP.fullmatch(zipcode):
             return jsonify(error="Enter a 5-digit ZIP code."), 400
         text = request.json.get("recipe")
@@ -205,6 +284,8 @@ def create_app(instance=None):
             return jsonify(error=str(err)), 400
         for item in items:
             item["url"] = search_url(item["query"])
+            if need := purchase_need(item):
+                item["need"] = need
         return Response(stream(app, zipcode, items), mimetype="application/x-ndjson",
                         headers={"X-Accel-Buffering": "no"})
 
@@ -219,7 +300,14 @@ def create_app(instance=None):
                 for key in ("raw", "product", "image", "place")
             ):
                 abort(400)
+            if not isinstance(row.get("price", ""), str) or len(row.get("price", "")) > 40:
+                abort(400)
+        for field in ("total", "note"):
+            value = request.json.get(field, "")
+            if not isinstance(value, str) or len(value) > 128:
+                abort(400)
         html = render_template("offline.html", rows=rows, images=photos(rows),
+                               total=request.json.get("total"), note=request.json.get("note"),
                                title=request.json.get("title"), store=request.json.get("store"))
         return Response(html, mimetype="text/html", headers={
             "Content-Disposition": 'attachment; filename="woodmans-list.html"'
@@ -253,5 +341,6 @@ def stream(app, zipcode, items):
 
 if __name__ == "__main__":
     from waitress import serve
-    serve(create_app(), host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")),
+    serve(create_app(access_config=os.getenv("CLOUDFLARE_ACCESS_CONFIG")),
+          host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")),
           threads=6)

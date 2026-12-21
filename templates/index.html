@@ -6,10 +6,18 @@
   <meta name="theme-color" content="#fffaf0">
   <title>Woodman’s Run · Recipe shopping lists</title>
   <link rel="icon" href="/static/cart.svg">
-  <link rel="stylesheet" href="/static/style.css">
-  <script type="module" src="/static/app.js"></script>
+  <link rel="stylesheet" href="/static/style.css?v=6">
+  {% if not google_required %}<script type="module" src="/static/app.js?v=4"></script>{% endif %}
 </head>
 <body>
+{% if google_required %}
+<main class="panel welcome">
+  <img src="/static/cart.svg" width="60" alt="">
+  <h1>Woodman’s <em>Run</em></h1>
+  <p>Sign in to make a shopping list or join your household’s list.</p>
+  <a class="google-button" href="/auth/google">Sign in with Google</a>
+</main>
+{% else %}
 <svg xmlns="http://www.w3.org/2000/svg" class="sprites" aria-hidden="true">
   <symbol id="list" viewBox="0 0 24 24"><path d="M10 6h11m-11 6h11m-11 6h11M2 5l1.5 1.5 3-3M2 11l1.5 1.5 3-3M2 17l1.5 1.5 3-3"/></symbol>
   <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4"/><path d="M4.5 21v-2a7.5 5 0 0 1 15 0v2"/></symbol>
@@ -24,7 +32,7 @@
   <nav class="wrap">
     <a class="brand" href="/"><img src="/static/cart.svg" alt="">Woodman’s <em>Run</em></a>
     <button id="library"><svg><use href="#list"/></svg>My lists</button>
-    <button id="account" class="outline"><svg><use href="#person"/></svg><span>Sign in</span></button>
+    <button id="account" class="outline"{% if access_user %} data-access{% endif %}{% if google_login and not local_login %} data-google-only{% endif %}><svg><use href="#person"/></svg><span>{{ access_user or "Sign in" }}</span></button>
   </nav>
 </header>
 <main class="wrap">
@@ -76,11 +84,22 @@
     </div>
     <h1 id="trip-title"></h1>
     <p id="branch"></p>
+    <div id="list-actions" class="row" hidden>
+      <button id="share-list">Share list</button>
+      <span id="sync-info" role="status"></span>
+      <button id="add-items">+ Add items</button>
+    </div>
     <div class="panel">
       <div class="row"><strong id="progress-label" role="status"></strong><button id="sort">Recipe order</button></div>
       <progress value="0" max="1"></progress>
       <p id="issue" role="alert" hidden></p>
       <div id="items"></div>
+      <section id="estimate" aria-label="Shopping costs" aria-live="polite" hidden>
+        <div class="row"><strong>Estimated total</strong><output id="list-total"></output></div>
+        <div class="row cart-subtotal"><span>Picked up</span><span id="cart-total"></span></div>
+        <small id="price-note" hidden></small>
+        <small>One package per item unless shown. Store prices may vary.</small>
+      </section>
     </div>
     <button class="primary" id="new">New list</button>
   </section>
@@ -90,8 +109,22 @@
   <div class="row"><h2 id="dialog-title"></h2><button id="dismiss" aria-label="Close"><svg><use href="#close"/></svg></button></div>
   <div id="dialog-content"></div>
 </dialog>
+<template id="welcome-form">
+  <form>
+    <p>Choose a store area for your first shopping list. You can change it later.</p>
+    <label>Store ZIP code<input name="zip" inputmode="numeric" autocomplete="postal-code" required maxlength="5" pattern="[0-9]{5}" placeholder="5-digit ZIP"></label>
+    <p role="alert" hidden></p>
+    <button class="primary">Start shopping</button>
+    <button type="button">Sign out</button>
+  </form>
+</template>
+{% if local_login %}
 <template id="account-form">
   <form>
+    {% if google_login %}
+    <a class="google-button" href="/auth/google">Sign in with Google</a>
+    <div class="divider">or</div>
+    {% endif %}
     <p>Use a Woodman’s Run account to save your ZIP and open lists on another device. Use a separate password from ShopWoodman’s.</p>
     <label>Username<input name="user" minlength="3" maxlength="32" required autocomplete="username"></label>
     <label>Password<input name="password" type="password" minlength="8" maxlength="128" required autocomplete="current-password" placeholder="At least 8 characters"></label>
@@ -101,5 +134,7 @@
     <button type="button"></button>
   </form>
 </template>
+{% endif %}
+{% endif %}
 </body>
 </html>

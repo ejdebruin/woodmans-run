@@ -119,3 +119,18 @@ def test_portable_list(server):
     assert b"checked" in response.data
     assert b"<script>" not in response.data and b"example.org" not in response.data
     assert client.post("/api/export", json={"rows": [{}]}).status_code == 400
+
+
+def test_price_preferences_and_export(server):
+    client = server.test_client()
+    client.post("/api/account/signup", json=dict(user="cook", password="test-only", zip="53704"))
+    client.post("/api/settings", json=dict(user="cook", mergeIngredients=False))
+    response = client.post("/api/settings", json=dict(user="cook", showPrices=False))
+    assert response.json == dict(mergeIngredients=False, showPrices=False)
+    assert client.get("/api/profile").json["showPrices"] is False
+    assert client.post("/api/settings", json=dict(user="cook", showPrices="yes")).status_code == 400
+    client.post("/api/settings", json=dict(user="cook", showPrices=True))
+    assert client.get("/api/profile").json.get("showPrices", True)
+    row = dict(raw="Milk", product="Whole milk", image="", place="Dairy", price="$4.29")
+    result = client.post("/api/export", json=dict(rows=[row], total="$4.29"))
+    assert result.data.count(b"$4.29") == 2 and b"Estimated total" in result.data
