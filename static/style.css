@@ -88,6 +88,21 @@ dialog button{font-size:15px}
 dialog p{font-size:15px;color:var(--muted);margin:12px 0}
 dialog label{margin:15px 0}
 dialog form button{width:100%;margin:6px 0}
+.settings{margin:18px 0 22px;border-block:1px solid var(--line);padding:12px 0}
+.settings summary{cursor:pointer;font-weight:750;font-size:17px}
+.settings label.row{font-size:16px;cursor:pointer;margin:12px 0 6px;min-height:38px}
+.settings small{font-size:14px}
+.settings [role=status]:not(:empty){margin-top:6px;font-weight:650}
+.settings [role=switch]{
+  appearance:none;cursor:pointer;flex:none;margin:0;width:48px;height:28px;
+  border:none;border-radius:20px;background:#687787;padding:3px
+}
+.settings [role=switch]::before{content:"";display:block;background:white;width:22px;height:22px;border-radius:50%}
+.settings [role=switch]:checked{background:#277350}
+.settings [role=switch]:checked::before{transform:translateX(20px)}
+.settings [role=switch]:disabled{cursor:wait;opacity:.5}
+.breakdown{margin:6px 0 14px;padding-left:20px;color:var(--muted);overflow-wrap:anywhere}
+@media(forced-colors:active){.settings [role=switch]{appearance:auto}}
 #dismiss{min-width:36px}
 [role=alert]{background:#fff0d5;color:#7c330d;border-radius:8px;padding:12px;margin:15px auto}
 #trip{max-width:790px;margin:28px auto}

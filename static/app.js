@@ -304,11 +304,52 @@ async function setProfile(data) {
   modal.close();
 }
 
+function shoppingSettings() {
+  const section = node("details", "", "settings");
+  section.open = true;
+  const label = node("label", "", "row");
+  const toggle = node("input");
+  toggle.type = "checkbox";
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-describedby", "merge-help");
+  toggle.disabled = true;
+  const help = node("small", "Add matching quantities on new lists. For example, 2 cups of flour and 1 cup become one 3-cup item. Saved lists stay as they are.");
+  help.id = "merge-help";
+  const status = node("small", "Loading…");
+  status.setAttribute("role", "status");
+  const user = profile.user;
+  label.append(node("span", "Merge repeated ingredients"), toggle);
+  section.append(node("summary", "Settings"), label, help, status);
+
+  async function sync(save) {
+    toggle.disabled = true;
+    status.textContent = save ? "Saving…" : "Loading…";
+    try {
+      const body = save ? {user, mergeIngredients: toggle.checked} : undefined;
+      const data = await (await request("settings", body)).json();
+      toggle.checked = data.mergeIngredients;
+      toggle.disabled = false;
+      status.textContent = save ? "Saved to your account" : "";
+    } catch (err) {
+      if (save) {
+        toggle.checked = !toggle.checked;
+        toggle.disabled = false;
+      }
+      status.textContent = err.message;
+      if (!section.isConnected) message("#notice", err.message);
+    }
+  }
+  toggle.onchange = () => { pendingSave = pendingSave.then(() => sync(true)); };
+  pendingSave.then(() => sync(false));
+  return section;
+}
+
 function account(signup = false) {
   if (profile.user) {
     dialog("Your account");
     content.append(node("p", profile.user + " · Store ZIP " + profile.zip),
       node("p", "Use a different ZIP on your next list to update your saved store area."),
+      shoppingSettings(),
       action("Sign out", async () => {
         await pendingSave;
         await setProfile(await (await request("account/logout", {})).json());
@@ -410,6 +451,11 @@ function photo(parent, product) {
 
 function choose(item) {
   dialog(item.raw);
+  if (item.sources?.length) {
+    const breakdown = node("ul", "", "breakdown");
+    for (const line of item.sources) breakdown.append(node("li", line));
+    content.append(node("strong", "Combined from your recipe"), breakdown);
+  }
   content.append(node("p", "Showing results for “" + item.query + "” at " + (trip.store || trip.zip)));
   for (const [i, product] of (item.choices || []).entries()) {
     const option = action("", () => {
@@ -564,6 +610,7 @@ $("#recipe-form").onsubmit = async event => {
   busy(true);
   let finished = false;
   try {
+    await pendingSave;
     const response = await request("build", {zip: zip.value, recipe: recipe.value});
     for await (const data of events(response)) {
       if (data.id) {

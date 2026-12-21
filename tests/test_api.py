@@ -78,6 +78,36 @@ def test_request_guards(server):
     assert client.post("/api/build", json={}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
 
 
+def test_merge_setting_persists_across_devices_and_is_scoped_to_user(server, monkeypatch):
+    monkeypatch.setattr(app, "lookup", lambda zipcode, queries: iter([{"store": "Test"}]))
+    first = server.test_client()
+    phone = server.test_client()
+    settings = "/api/settings"
+    body = {"user": "cook", "mergeIngredients": False}
+    credentials = dict(user="cook", password="local-test", zip="53704")
+
+    def build(client):
+        return events(client.post("/api/build", json={
+            "zip": "53704", "recipe": "2 cups flour\n1 cup all-purpose flour"}))[0]["items"]
+
+    assert build(first)[0]["raw"] == "3 cups all-purpose flour"
+    assert first.post(settings, json=body).status_code == 401
+    first.post("/api/account/signup", json=credentials)
+    assert first.get(settings).json == {"mergeIngredients": True}
+    assert first.post(settings, json=dict(body, mergeIngredients="false")).status_code == 400
+    assert first.post(settings, json=body).json == {"mergeIngredients": False}
+    phone.post("/api/account/login", json=credentials)
+    assert phone.get(settings).json == {"mergeIngredients": False}
+    assert len(build(phone)) == 2
+    phone.post(settings, json=dict(body, mergeIngredients=True))
+    assert len(build(first)) == 1
+    first.post(settings, json=body)
+    phone.post("/api/account/signup", json=dict(credentials, user="other"))
+    assert phone.post(settings, json=body).status_code == 401
+    assert len(build(phone)) == 1
+    assert len(build(first)) == 2
+
+
 def test_portable_list(server):
     client = server.test_client()
     row = dict(raw="<script>never</script>", product="Flour", place="Shelf C01",
