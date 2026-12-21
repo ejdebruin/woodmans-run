@@ -1,4 +1,4 @@
-"use strict";
+import {corrections, formatPaste, pantry, suggest} from "./ingredients.js";
 
 const $ = selector => document.querySelector(selector);
 const recipe = $("#recipe"), zip = $("#zip"), title = $("#title"), modal = $("#modal");
@@ -44,13 +44,158 @@ async function request(path, body) {
   return response;
 }
 
+const suggestions = $("#suggestions");
+let names = pantry, highlight = -1, reviewingPaste = false;
+request("ingredients").then(response => response.json()).then(catalog => {
+  const known = new Set(pantry.map(name => name.replaceAll("-", " ")));
+  names = pantry.concat(catalog.filter(name => !known.has(name.replaceAll("-", " "))));
+  if (document.activeElement === recipe) complete();
+}).catch(() => { /* The local pantry still works when the catalog is offline. */ });
+
+function dismissSuggestions() {
+  highlight = -1;
+  suggestions.replaceChildren();
+  suggestions.hidden = true;
+  recipe.removeAttribute("aria-activedescendant");
+}
+
+function complete() {
+  dismissSuggestions();
+  if (recipe.selectionStart !== recipe.selectionEnd) return;
+  const fixes = reviewingPaste ? corrections(recipe.value, names) : [];
+  const matches = fixes.length ? fixes : suggest(recipe.value, recipe.selectionStart, names);
+  for (const [i, match] of matches.entries()) {
+    const label = match.original ? match.original + " → " + match.name : match.name;
+    const option = action(label, () => {
+      recipe.setRangeText(match.name, match.start, match.end, "end");
+      recipe.focus();
+      updateCount();
+      if (match.original) {
+        reviewingPaste = true;
+        complete();
+      }
+    });
+    option.type = "button";
+    option.id = "match-" + i;
+    option.onmousedown = event => event.preventDefault();
+    suggestions.append(option);
+  }
+  suggestions.hidden = !matches.length;
+}
+
+recipe.onkeydown = event => {
+  if (suggestions.hidden || event.isComposing) return;
+  const choices = suggestions.children;
+  if (event.key === "Escape") return dismissSuggestions();
+  if (event.key === "Enter" && highlight >= 0) {
+    event.preventDefault();
+    choices[highlight].click();
+  } else if (event.key === "ArrowDown" || (event.key === "ArrowUp" && highlight >= 0)) {
+    event.preventDefault();
+    choices[highlight]?.classList.remove("active");
+    highlight = (highlight + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
+    choices[highlight].classList.add("active");
+    recipe.setAttribute("aria-activedescendant", choices[highlight].id);
+  } else if (event.key.startsWith("Arrow") || ["Home", "End"].includes(event.key)) {
+    dismissSuggestions();
+  }
+};
+recipe.onclick = () => {
+  reviewingPaste = false;
+  complete();
+};
+recipe.oninput = () => {
+  updateCount();
+  complete();
+};
+
+function insertList(text, append = false) {
+  let value = formatPaste(text);
+  if (!value) return message("#hint", "Copy some ingredients first.");
+  let start = recipe.selectionStart, end = recipe.selectionEnd;
+  if (append && recipe.value && start === end) {
+    start = end = recipe.value.length;
+    if (!recipe.value.endsWith("\n")) value = "\n" + value;
+  }
+  if (recipe.value.length - (end - start) + value.length > recipe.maxLength) {
+    return message("#hint", "That paste is too long. Copy just the ingredients, up to 40 lines.");
+  }
+  recipe.setRangeText(value, start, end, "end");
+  recipe.focus();
+  updateCount();
+  reviewingPaste = true;
+  complete();
+}
+recipe.onpaste = event => {
+  const text = event.clipboardData?.getData("text/plain");
+  if (!text) return;
+  event.preventDefault();
+  insertList(text);
+};
+$("#paste").onclick = async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    insertList(text, true);
+  } catch {
+    recipe.focus();
+    message("#hint", "Touch and hold in the ingredients box and choose Paste, or press Ctrl+V or ⌘V.");
+  }
+};
+
+$("#find").onclick = () => {
+  dialog("Find a recipe");
+  const form = node("form");
+  form.id = "dish-search";
+  const input = node("input");
+  input.type = "search";
+  input.placeholder = "e.g. pancakes";
+  input.setAttribute("aria-label", "Recipe name");
+  input.required = true;
+  input.minLength = 2;
+  input.maxLength = 80;
+  const submit = node("button", "Search", "primary");
+  const results = node("div");
+  results.id = "dish-results";
+  results.setAttribute("aria-live", "polite");
+  form.append(input, submit);
+  content.append(node("p", "Search TheMealDB by dish name. Pick a recipe to fill the ingredients and edit them before shopping."), form, results);
+  input.focus();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    results.textContent = "Searching…";
+    try {
+      const dishes = await (await request("recipes", {query: input.value})).json();
+      results.textContent = dishes.length ? "" : "No recipes found. Try a shorter name or another dish.";
+      for (const dish of dishes) {
+        const select = action(dish.name, () => {
+          if (recipe.value.trim() && !confirm("Replace the current ingredients with this recipe?")) return;
+          recipe.value = dish.lines.join("\n");
+          title.value = dish.name.slice(0, title.maxLength);
+          recipe.scrollTop = 0;
+          updateCount();
+          modal.close();
+        }, "choice");
+        select.append(node("small", dish.lines.length + " ingredients · " + dish.lines.slice(0, 3).join(", ") + "…"));
+        results.append(select);
+      }
+    } catch (err) {
+      results.textContent = err.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
+};
+
 function updateCount() {
+  reviewingPaste = false;
+  dismissSuggestions();
+  message("#hint", "");
   const count = recipe.value.split(/\n/).filter(line => line.trim()).length;
   $("#count").textContent = count + (count === 1 ? " ingredient" : " ingredients");
   $("#clear").disabled = !recipe.value;
   recipe.setCustomValidity("");
 }
-recipe.oninput = updateCount;
 $("#clear").onclick = () => {
   recipe.value = "";
   updateCount();
@@ -258,7 +403,7 @@ function render() {
     check.type = "checkbox";
     check.checked = !!item.checked;
     check.disabled = searching;
-    check.setAttribute("aria-label", item.raw);
+    check.setAttribute("aria-label", item.label || item.raw);
     row.classList.toggle("checked", check.checked);
     check.onchange = () => {
       item.checked = check.checked;
@@ -269,7 +414,7 @@ function render() {
     row.append(check);
     photo(row, product);
     const copy = node("div", "", "copy");
-    copy.append(node("strong", item.raw));
+    copy.append(node("strong", item.label || item.raw));
     if (product) copy.append(node("small", [product.name, product.size].filter(Boolean).join(" · ")));
     const status = item.problem || (item.choices?.length ? "Review matches" :
       item.choices ? "No matches" : searching ? "Searching…" : "Not searched");
@@ -303,7 +448,7 @@ $("#download").onclick = async event => {
     const rows = orderedItems().map(item => {
       const p = selected(item);
       return {
-        raw: item.raw, checked: item.checked, image: p?.image || "",
+        raw: item.label || item.raw, checked: item.checked, image: p?.image || "",
         place: p ? locationOf(p) : "Unmatched",
         product: p ? [p.name, p.size].filter(Boolean).join(" · ") : ""
       };

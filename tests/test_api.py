@@ -18,17 +18,21 @@ def events(response):
 
 def test_build(server, monkeypatch):
     def fake(zipcode, queries):
-        assert (zipcode, queries) == ("53704", ["garlic", "sugar", "oil"])
+        assert (zipcode, queries) == ("53704", ["garlic", "granulated sugar", "vegetable oil"])
         yield {"store": "16 - Madison"}
         yield {"query": "garlic", "choices": [{"name": "Garlic", "department": "Produce"}]}
-        yield {"query": "sugar", "choices": [{"name": "Baking soda"}]}
-        yield {"query": "oil", "problem": "Search unavailable"}
+        yield {"query": "granulated sugar", "choices": [{"name": "Baking soda"}]}
+        yield {"query": "vegetable oil", "problem": "Search unavailable"}
 
     monkeypatch.setattr(app, "lookup", fake)
     client = server.test_client()
     results = events(client.post("/api/build", json={
-        "zip": "53704", "recipe": "2 garlic cloves\n1 cup sugar\noil"}))
+        "zip": "53704", "recipe": "▢ 2 garlic cloves\n▢ 1 cup sugar\n▢ 1 tbsp neutral oil"}))
     assert len(results[0]["items"]) == 3
+    oil = results[0]["items"][2]
+    assert oil["raw"] == "1 tbsp neutral oil"
+    assert oil["label"] == "1 tbsp vegetable oil"
+    assert oil["url"].endswith("s?k=vegetable+oil")
     assert results[2]["matched"]
     assert not results[3]["matched"]
     assert "problem" in results[4]
