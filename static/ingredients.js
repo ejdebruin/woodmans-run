@@ -14,7 +14,10 @@ export const pantry = [
   "tomato", "tomatoes", "diced tomatoes", "tomato sauce", "tomato paste", "spinach",
   "broccoli", "carrots", "carrot", "potatoes", "bell pepper", "zucchini", "lettuce",
   "cilantro", "parsley", "basil", "lemon", "lime", "apple", "apples", "bananas",
-  "strawberries", "blueberries", "green onions", "black beans", "corn", "water"
+  "strawberries", "blueberries", "green onions", "black beans", "corn", "water",
+  "cornstarch", "soy sauce", "mirin", "chicken stock", "chili garlic sauce",
+  "white pepper", "fresh ginger", "pineapple juice", "pineapple chunks",
+  "boneless skinless chicken breast", "red bell pepper", "green bell pepper"
 ];
 
 // Keep blank rows for layout. Each deletion includes one adjacent newline.
@@ -32,16 +35,23 @@ export function formatPaste(text) {
   // Keep in step with clean_lines in ingredients.py for non-browser clients.
   const controls = /^(?:(?:\d+[x×]\s*)+|us customary|metric|cook mode|scale)$/i;
   const lines = text.replace(/[\u200b\u200c\u200d\ufeff\ufe0e\ufe0f]/g, "")
+    .replace(/\[([^\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, "$1")
     .split(/[\r\n\u2028\u2029•▪▫●○◦‣☐☑☒□▢■◻◼⬜⬛✓✔✅🔲🔳]|\[[ \txX✓]*\]/u)
     .map(line => line.replace(/^(?:[\s*–—-]|\d+[.)]\s+)+/, "").trim())
     .filter(line => line && !controls.test(line));
+  const start = lines.findIndex(line => /^(?:#{1,6}\s+)?ingredients\s*:?$/i.test(line));
+  const ingredients = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^(?:#{1,6}\s+)?(?:instructions|directions|method|preparation|steps)\s*:?$/i.test(line)) break;
+    if (!/^#{1,6}\s/.test(line) && !line.endsWith(":")) ingredients.push(line);
+  }
   // Don't treat preparation notes like "onion, finely diced" as groceries.
-  if (lines.length === 1 && !/[()]/.test(lines[0])) {
+  if (ingredients.length === 1 && !/[()]/.test(ingredients[0])) {
     const note = /^(?:finely|roughly|thinly|freshly|to|as|for|plus|chopped|diced|minced|sliced|grated|shredded|cubed|peeled|melted|softened|optional|divided|drained|rinsed|crushed|beaten|packed|cut|halved|sifted|room temperature)\b/i;
-    return lines[0].replace(/[,;]\s*(?=\S)/g, (separator, index, line) =>
+    return ingredients[0].replace(/[,;]\s*(?=\S)/g, (separator, index, line) =>
       separator.startsWith(",") && note.test(line.slice(index + separator.length)) ? ", " : "\n");
   }
-  return lines.join("\n");
+  return ingredients.join("\n");
 }
 
 const normalize = text => text.toLowerCase().replace(/[-\s]+/g, " ").trim();

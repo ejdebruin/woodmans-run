@@ -10,7 +10,7 @@ from threading import BoundedSemaphore
 from flask import Flask, Response, abort, g, jsonify, render_template, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from ingredients import parse_recipe, rank
+from ingredients import cleaned_line, parse_recipe, rank
 from identities import configure_google, flag, resolve_user
 from sharing import install_sharing, valid_items, visible_lists
 from offline import photos
@@ -267,6 +267,19 @@ def create_app(instance=None, *, access_config=None, auth_mode=None, auto_create
                     db.execute("UPDATE users SET zip=? WHERE username=?", (doc["zip"], user))
         return jsonify(saved=True)
 
+    def recipe_items(*, cleanup):
+        text = request.json.get("recipe")
+        if not isinstance(text, str) or len(text) > 8500:
+            raise ValueError("Paste up to 40 ingredients.")
+        return parse_recipe(text, merge=merge_enabled(), cleanup=cleanup)
+
+    @app.post("/api/cleanup")
+    def cleanup():
+        try:
+            return jsonify(lines=[cleaned_line(item) for item in recipe_items(cleanup=True)])
+        except ValueError as err:
+            return jsonify(error=str(err)), 400
+
     @app.post("/api/build")
     def build():
         zipcode = request.json.get("zip")
@@ -275,14 +288,16 @@ def create_app(instance=None, *, access_config=None, auth_mode=None, auto_create
                                          (g.user,)).fetchone()[0]
         if not isinstance(zipcode, str) or not ZIP.fullmatch(zipcode):
             return jsonify(error="Enter a 5-digit ZIP code."), 400
-        text = request.json.get("recipe")
-        if not isinstance(text, str) or len(text) > 8500:
-            return jsonify(error="Paste up to 40 ingredients."), 400
+        clean = request.json.get("cleanup") is True
         try:
-            items = parse_recipe(text, merge=merge_enabled())
+            items = recipe_items(cleanup=clean)
         except ValueError as err:
             return jsonify(error=str(err)), 400
+        if not items:
+            return jsonify(error="Cleanup skipped cooking water. Add an ingredient to build a list."), 400
         for item in items:
+            if clean:
+                item["label"] = cleaned_line(item)
             item["url"] = search_url(item["query"])
             if need := purchase_need(item):
                 item["need"] = need

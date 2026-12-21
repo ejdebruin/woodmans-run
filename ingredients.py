@@ -1,7 +1,7 @@
 """Conservative, line-oriented parsing. Always keep the original for shopping."""
 import re
 
-from measurements import PREFIX, combine_items
+from measurements import NOTE, PREFIX, UNITS, combine_items, quantity, uncertain_amount
 
 PREP = re.compile(r"^(?:(?:finely|coarsely|roughly|thinly|freshly|chopped|grated|peeled|"
                   r"sliced|softened|melted|divided|large|small|medium|ripe|packed|sifted)\s+)+", re.I)
@@ -30,6 +30,46 @@ DEFAULTS = {
     "non stick spray": "cooking spray",
 }
 
+# Prefer a complete known name over a shorter substring. Only discard a
+# recognized preparation tail, never unknown qualifiers like "gluten-free".
+NAMES = set(DEFAULTS) | set(DEFAULTS.values()) | {
+    "chicken", "chicken breast", "chicken breasts", "chicken thighs",
+    "boneless skinless chicken breast", "boneless skinless chicken breasts",
+    "boneless skinless chicken thighs", "chicken stock", "chicken broth",
+    "pineapple", "pineapple chunks", "pineapple juice", "fresh pineapple chunks",
+    "bell pepper", "red bell pepper", "green bell pepper", "red onion", "onion",
+    "garlic", "ginger", "fresh ginger", "cornstarch", "soy sauce", "mirin",
+    "chili garlic sauce", "white pepper", "olive oil", "extra virgin olive oil",
+    "butter", "unsalted butter", "eggs", "milk", "whole milk", "water", "salt",
+}
+KNOWN_NAME = re.compile(
+    r"^(?:" + "|".join(map(re.escape, sorted(NAMES, key=len, reverse=True))) +
+    r")(?=$|\s+(?:(?:finely|roughly|thinly|freshly)\s+)?"
+    r"(?:cut into|chopped|sliced|diced|minced|grated|drained|divided|melted|softened|peeled)\b)", re.I)
+MODIFIER = re.compile(r"^(fresh|frozen|canned|dried|red|green|yellow|orange|white|black|"
+                      r"small|medium|large|salted|unsalted|boneless|bone-in|skinless)\b", re.I)
+LINK = re.compile(r"\[([^\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
+# Match the entire search term so coconut water and water chestnuts stay.
+COOKING_WATER = re.compile(
+    r"(?:(?:plain|tap|warm|lukewarm|hot|cold|boiling|boiled|ice|ice[- ]cold|"
+    r"room[- ]temperature|fresh|filtered|very|slightly)\s+)*water(?: at room temperature)?")
+
+
+def preferred_name(query):
+    # "fresh or canned fruit" shares a noun. "chicken or tofu" does not.
+    first, *others = re.split(r"\s+or\s+", query, flags=re.I)
+    if others and MODIFIER.fullmatch(first):
+        last = MODIFIER.match(others[-1])
+        if last and others[-1][last.end():].strip():
+            first += others[-1][last.end():]
+        else:
+            return query
+    first = PREP.sub("", first).strip()
+    if match := KNOWN_NAME.match(first):
+        return match[0]
+    return first
+
+
 # Keep in step with formatPaste in static/ingredients.js. Some recipe sites
 # copy a whole checklist as a single line with a square between ingredients.
 MARKERS = re.compile(r"[•▪▫●○◦‣☐☑☒□▢■◻◼⬜⬛✓✔✅🔲🔳]|\[[ \txX✓]*\]")
@@ -38,9 +78,14 @@ CONTROLS = re.compile(r"(?:\d+(?:x|×)\s*)+|us customary|metric|cook mode|scale"
 
 def clean_lines(text):
     text = re.sub("[\u200b\u200c\u200d\ufeff\ufe0e\ufe0f]", "", text)
+    text = LINK.sub(r"\1", text)
     for line in MARKERS.split(text):
         for part in line.splitlines():
             raw = re.sub(r"^(?:[\s*–—-]|\d+[.)]\s+)+", "", part).strip()
+            if re.match(r"^#{1,6}\s", raw):
+                raw = raw.lstrip("# ").strip()
+                if not re.fullmatch(r"(ingredients|instructions|directions|method|preparation|steps):?", raw, re.I):
+                    continue
             if raw and not CONTROLS.fullmatch(raw):
                 yield raw
 
@@ -60,7 +105,34 @@ def shopping_item(raw, query):
     return item
 
 
-def parse_recipe(text, *, merge=True):
+def cleaned_line(item):
+    """Make a shopping line that the editor can feed back to the same parser."""
+    raw, name = item["raw"], item["query"]
+    if uncertain_amount(raw):
+        return raw
+    match = PREFIX.match(raw)
+    if not match or re.match(r"^\d+(?:\.\d+)?%", raw):
+        return name
+    # Keep package weights, options and compound measurements intact.
+    if match["second"] or not raw[match.end():].strip():
+        return raw
+    amount = (match["about"] or "") + match["amount"]
+    unit = UNITS.get((match["unit"] or "").lower().rstrip("."))
+    if unit:
+        try:
+            singular = quantity(match["amount"].lower()) <= 1
+        except (ValueError, ZeroDivisionError):
+            return raw
+        measure = unit.singular if singular else unit.plural
+        return f"{amount} {measure} {name}"
+    rest = raw[match.end():]
+    if re.match(r"garlic cloves?\b", rest, re.I):
+        return raw
+    size = re.match(r"(large|medium|small)\s+", rest, re.I)
+    return f"{amount} {size[0] if size else ''}{name}"
+
+
+def parse_recipe(text, *, merge=True, cleanup=False):
     items = []
     lines = list(clean_lines(text))
     for index, line in enumerate(lines):
@@ -74,12 +146,13 @@ def parse_recipe(text, *, merge=True):
             continue
         if len(raw) > 200:
             raise ValueError("Keep each ingredient under 201 characters, one per line.")
-        query = re.sub(r"\([^)]*\)", " ", raw)
+        query = NOTE.sub(" ", raw)
+        query = re.sub(r"\b(boneless|skinless),\s*(?=boneless\b|skinless\b)", r"\1 ", query, flags=re.I)
         query = re.split(r",|;|\s+(?:to taste|as needed|for|plus more)\b", query, flags=re.I)[0]
         query = " ".join(query.split())
         if not re.match(r"^\d+(\.\d+)?%", query):
             query = PREFIX.sub("", query).strip()
-        query = PREP.sub("", query).strip()
+        query = preferred_name(query)
         query = re.sub(r"\s+cloves?$", "", query, flags=re.I) if "garlic" in query.lower() else query
         query = query or raw
         # Split this common recipe shorthand without merging other distinct items.
@@ -88,6 +161,8 @@ def parse_recipe(text, *, merge=True):
             items.append(shopping_item(raw if len(parts) == 1 else part, part))
     if not 1 <= len(items) <= 40:
         raise ValueError("Enter between 1 and 40 ingredients, one per line.")
+    if cleanup:
+        items = [item for item in items if not COOKING_WATER.fullmatch(item["query"])]
     return combine_items(items) if merge else items
 
 
