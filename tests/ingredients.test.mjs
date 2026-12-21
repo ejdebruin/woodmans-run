@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {readFileSync} from "node:fs";
 import {completionParts, corrections, formatPaste, ingredientRows, pantry, suggest, thumbnailPosition} from "../static/ingredients.js";
 
 test("delete one ingredient by position, including duplicates and wrapped lines", () => {
@@ -39,6 +40,17 @@ test("paste lists without breaking preparation notes", () => {
   assert.equal(formatPaste("• 2 eggs\r\n\r\n ▢ 1 cup flour"), "2 eggs\n1 cup flour");
   assert.equal(formatPaste("milk, eggs, 1 onion, diced; butter"), "milk\neggs\n1 onion, diced\nbutter");
   assert.equal(formatPaste("1 egg, beaten\n2 oz cheese, grated"), "1 egg, beaten\n2 oz cheese, grated");
+});
+
+test("paste pineapple chicken without Markdown or section headings and keep the notes", () => {
+  const text = readFileSync(new URL("./fixtures/pineapple-chicken.md", import.meta.url), "utf8");
+  const lines = formatPaste(text).split("\n");
+  assert.equal(lines.length, 19);
+  assert.equal(lines[0], "1 pound boneless skinless chicken breast or thighs (cut into 1-inch/2.5 cm pieces)");
+  assert.equal(lines[4], "2 teaspoons soy sauce (or oyster sauce)");
+  assert.equal(lines[18], "1 tablespoon cornstarch (mixed with 1 tablespoon water)");
+  assert.doesNotMatch(lines.join("\n"), /https?:|[\[\]▢#]/);
+  assert.equal(formatPaste("# Cake\n## Ingredients\n### Batter\n1 cup [milk](/milk)\n## Method\nMix."), "1 cup milk");
 });
 
 test("remove copied checkboxes and recipe controls, including inline squares", () => {

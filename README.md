@@ -43,7 +43,11 @@ Start an ingredient name to open a dropdown at the current line. Bold text shows
 
 Autocomplete uses locally bundled, generated ingredient thumbnails for common foods. The shopping list uses the selected product photos from the store.
 
-The app strips copied checkboxes, bullets, and serving scale controls. When building the list, it converts generic terms to shopping defaults. For example, “neutral oil” becomes “vegetable oil”, “flour” becomes “all-purpose flour”, and “sugar” becomes “granulated sugar”. Specific choices like avocado oil and brown sugar stay unchanged. Use **Edit ingredients** to see the original wording or specify a different ingredient. The mappings live in `ingredients.py`.
+Pasting removes checkboxes, bullets, section headings and serving scale controls. Markdown links keep their ingredient names. Choose **Clean up ingredients** under the lined paper to preview shopping quantities and names. This runs on your app server without AI or store searches. Use **Undo cleanup** before editing to restore the text. Building directly from the preview keeps the original lines and notes for **Edit ingredients**. If you change the preview, your edited text becomes the recipe.
+
+Cleanup and store searches both prefer the first alternative. For example, “fresh or canned pineapple chunks” becomes “fresh pineapple chunks”. Check alternatives before building. Cleanup skips plain cooking water but keeps products like sparkling water, coconut water and water chestnuts. Quantities mentioned in preparation notes, such as water for mixing, are not added as separate ingredients.
+
+The app converts generic terms to shopping defaults. For example, “neutral oil” becomes “vegetable oil”, “flour” becomes “all-purpose flour”, and “sugar” becomes “granulated sugar”. Specific choices like avocado oil and brown sugar stay unchanged. The mappings live in `ingredients.py`.
 
 The server caches ingredient names from [TheMealDB](https://www.themealdb.com/api.php) for its lifetime. A small built-in pantry works if the catalog is unavailable. Suggestions run in your browser. Only recipe searches send the dish name to TheMealDB. The integration uses the development key by default. For deployment, review [the service terms](https://www.themealdb.com/terms_of_use.php) and configure `MEALDB_KEY` on the server.
 

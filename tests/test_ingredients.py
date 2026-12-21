@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from ingredients import parse_recipe, rank
+from ingredients import cleaned_line, parse_recipe, rank
 
 
 @pytest.mark.parametrize("line,expected", [
@@ -51,11 +53,76 @@ def test_shopping_defaults(line, query, label):
 
 @pytest.mark.parametrize("specific", [
     "olive oil", "toasted sesame oil", "canola oil", "avocado oil", "peanut oil",
-    "neutral oil or butter", "whole wheat flour", "gluten-free flour", "coconut sugar",
+    "butter flavored oil", "whole wheat flour", "gluten-free flour", "coconut sugar",
     "sugar substitute", "black peppercorns",
 ])
 def test_specific_ingredients_are_preserved(specific):
     assert parse_recipe(specific) == [{"raw": specific, "query": specific}]
+
+
+@pytest.mark.parametrize("line, expected", [
+    ("neutral oil or butter", "vegetable oil"),
+    ("1 tbsp soy sauce or oyster sauce", "soy sauce"),
+    ("8 ounces fresh or canned pineapple chunks", "fresh pineapple chunks"),
+    ("2 red or green bell peppers", "red bell peppers"),
+    ("1 cup fresh or frozen blueberries", "fresh blueberries"),
+    ("1 large or small onion", "onion"),
+    ("1 or 2 teaspoons salt", "salt"),
+    ("2 boneless, skinless chicken breasts cut into cubes", "boneless skinless chicken breasts"),
+    ("1 chicken breast sliced thinly", "chicken breast"),
+    ("1 chicken breast strips", "chicken breast strips"),
+    ("2 cups gluten-free bread flour or rice flour", "gluten-free bread flour"),
+    ("1 [chili garlic sauce](https://example.org/wiki/Sauce_(chili))", "chili garlic sauce"),
+    ("1 cup [roasted orange peppers](/peppers)", "roasted orange peppers"),
+])
+def test_specific_names_and_first_alternative(line, expected):
+    item, = parse_recipe(line)
+    assert item["query"] == expected
+    assert parse_recipe(cleaned_line(item))[0]["query"] == expected
+
+
+@pytest.mark.parametrize("line", [
+    "2 (14-ounce) cans diced tomatoes", "1 cup flour, optional", "2 large eggs",
+    "2% milk", "1 garlic clove", "1 cup plus 2 tsp sugar", "1–2 cups milk",
+])
+def test_cleanup_keeps_important_qualifiers(line):
+    item, = parse_recipe(line)
+    assert cleaned_line(item) == line
+
+
+def test_cleanup_skips_only_cooking_water():
+    recipe = ("1 tsp water\n1 cup cold tap water\n2 tbsp HOT WATER, divided\n"
+              "½ cup boiling water (for mixing)\nwater at room temperature\n"
+              "coconut water\nwater chestnuts\nbottled water\nsparkling water\nrose water")
+    assert [item["query"] for item in parse_recipe(recipe, cleanup=True)] == [
+        "coconut water", "water chestnuts", "bottled water", "sparkling water", "rose water"]
+    assert parse_recipe("water") == [{"raw": "water", "query": "water"}]
+
+
+def test_pineapple_chicken_recipe():
+    text = (Path(__file__).parent / "fixtures/pineapple-chicken.md").read_text(encoding="utf-8")
+    separate = parse_recipe(text, merge=False)
+    assert len(separate) == 19
+    assert [item["query"] for item in separate] == [
+        "boneless skinless chicken breast", "water", "cornstarch", "vegetable oil",
+        "soy sauce", "pineapple juice", "chicken stock", "granulated sugar", "soy sauce",
+        "mirin", "chili garlic sauce", "white pepper", "vegetable oil", "fresh ginger",
+        "garlic", "red bell pepper", "green bell pepper", "fresh pineapple chunks", "cornstarch",
+    ]
+    merged = parse_recipe(text, cleanup=True)
+    lines = [cleaned_line(item) for item in merged]
+    assert lines == [
+        "1 lb boneless skinless chicken breast", "5 tsp cornstarch",
+        "8 tsp vegetable oil", "6 1/2 tsp soy sauce", "½ cup pineapple juice",
+        "¼ cup chicken stock", "1 tbsp granulated sugar", "1 tbsp mirin",
+        "½ tbsp chili garlic sauce", "⅛ tsp white pepper", "½ tsp fresh ginger",
+        "2 tsp garlic", "1 cup red bell pepper", "1 cup green bell pepper",
+        "8 oz fresh pineapple chunks",
+    ]
+    assert merged[1]["sources"][-1] == "1 tablespoon cornstarch (mixed with 1 tablespoon water)"
+    again = parse_recipe("\n".join(lines))
+    assert [item["query"] for item in again] == [item["query"] for item in merged]
+    assert [cleaned_line(item) for item in again] == lines
 
 
 def test_checkboxes_and_recipe_controls():

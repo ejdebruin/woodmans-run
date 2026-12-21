@@ -43,8 +43,9 @@ register("package", 1, "package", "packages", "pkg")
 COUNT = Unit("count", 1, "", "")
 
 FRACTIONS = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞"
+NOTE = re.compile(r"\((?:[^()]|\([^()]*\))*\)")
 NUMBER = rf"(?:\d+\s*/\s*\d+|(?:\d*\.\d+|\d+)(?:[ -]\d+/\d+| *[{FRACTIONS}])?|[{FRACTIONS}])"
-AMOUNT = rf"{NUMBER}(?:\s*(?:[-–—]|to)\s*{NUMBER})?"
+AMOUNT = rf"{NUMBER}(?:\s*(?:[-–—]|to|or)\s*{NUMBER})?"
 UNIT = r"(?:" + "|".join(map(re.escape, UNITS)) + r")\b\.?"
 PREFIX = re.compile(
     rf"^(?P<about>about\s+)?(?P<amount>{AMOUNT}|an?\b)\s*"
@@ -79,9 +80,23 @@ PLURALS = {
 PLURALS.update({"tomato": "tomatoes", "potato": "potatoes"})
 
 
+def uncertain_amount(raw):
+    if re.search(r"\b(?:optional|plus)\b|\+", raw, re.I):
+        return True
+    for note in NOTE.finditer(raw):
+        # Leave package sizes alone. A cooking note can mention other
+        # quantities, e.g. "mixed with 1 tbsp water" or "1 tbsp for spicy".
+        body = note[0][1:-1].strip()
+        if re.match(rf"(?:{NUMBER}|about\b)", body, re.I) and not re.search(r"\bfor\b", body, re.I):
+            return True
+    return False
+
+
 def measurement(item):
     raw = " ".join(item["raw"].lower().split())
-    raw = re.sub(r"\((?:for\b[^)]*|divided|sifted|melted)\)", "", raw).strip()
+    if uncertain_amount(raw):
+        return None
+    raw = NOTE.sub(" ", raw).strip()
     match = PREFIX.match(raw)
     if not match or match["about"] or match["second"]:
         return None
@@ -89,7 +104,7 @@ def measurement(item):
         return None
     # Do not add percentages, sized packs, optional extras or compound amounts.
     rest = raw[match.end():]
-    if not rest or rest.startswith(("%", "-", "/")) or re.search(r"[()+]|\b(?:optional|plus)\b", raw):
+    if not rest or rest.startswith(("%", "-", "/")) or re.search(r"[()]", raw):
         return None
     try:
         amount = quantity(match["amount"])
@@ -128,6 +143,9 @@ def combine_items(items):
         # Prefer the largest recipe unit that gives a familiar kitchen fraction.
         units = sorted({unit for _, unit, _ in entries}, key=lambda u: -u.scale)
         unit = next((u for u in units if (total / u.scale).denominator <= 8), units[-1])
+        # "5 tsp" is easier to measure than "1 2/3 tbsp".
+        if unit == UNITS["tbsp"] and (total / unit.scale).denominator % 3 == 0:
+            unit = UNITS["tsp"]
         value = total / unit.scale
         label = unit.singular if value <= 1 else unit.plural
         combined = " ".join(filter(None, (format_amount(value), label, name)))

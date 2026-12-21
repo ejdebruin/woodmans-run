@@ -1,4 +1,4 @@
-import {completionParts, corrections, formatPaste, ingredientRows, pantry, suggest, thumbnailPosition} from "./ingredients.js?v=2";
+import {completionParts, corrections, formatPaste, ingredientRows, pantry, suggest, thumbnailPosition} from "./ingredients.js?v=3";
 import {estimate, quote, selected} from "./pricing.js";
 import {listCache} from "./list-cache.js";
 
@@ -315,11 +315,46 @@ rows.addEventListener("focusin", event => {
   alignRows();
 });
 
+const cleanup = $("#cleanup");
+let preview = null;
+cleanup.onclick = async () => {
+  if (preview) {
+    recipe.value = preview.original;
+    recipe.scrollTop = preview.scroll;
+    preview = null;
+    updateCount();
+    return;
+  }
+  const original = recipe.value, scroll = recipe.scrollTop;
+  dismissSuggestions();
+  cleanup.disabled = true;
+  try {
+    const data = await (await request("cleanup", {recipe: original})).json();
+    if (recipe.value !== original || searching || trip) return;
+    const cleaned = data.lines.join("\n");
+    if (cleaned === original) return message("#hint", "These ingredients are already clean.");
+    preview = {original, cleaned, scroll};
+    recipe.value = cleaned;
+    recipe.scrollTop = 0;
+    updateCount();
+    message("#hint", cleaned
+      ? "Check the first choice for each alternative. You can undo cleanup until you edit."
+      : "Cleanup skipped cooking water. Add an ingredient or undo cleanup.");
+  } catch (err) {
+    if (recipe.value === original) message("#hint", err.message);
+  } finally {
+    cleanup.disabled = searching;
+  }
+};
+
 function updateCount() {
   reviewingPaste = false;
   dismissSuggestions();
   message("#hint", "");
   const count = renderIngredientRows();
+  if (preview && preview.cleaned !== recipe.value) preview = null;
+  cleanup.hidden = !count && !preview;
+  cleanup.textContent = preview ? "Undo cleanup" : "Clean up ingredients";
   $("#count").textContent = count + (count === 1 ? " ingredient" : " ingredients");
   $("#clear").disabled = !recipe.value;
   recipe.setCustomValidity("");
@@ -349,6 +384,7 @@ function showRefreshOption() {
 zip.addEventListener("input", showRefreshOption);
 
 function editor(clear = false) {
+  preview = null;
   if (clear) recipe.value = title.value = "";
   zip.value = clear ? profile.zip || "" : trip?.zip || zip.value;
   // If the store lookup failed before returning a branch, retry with the
@@ -998,10 +1034,13 @@ $("#recipe-form").onsubmit = async event => {
   try {
     await pendingSave;
     const cache = !$("#refresh-all").checked && editCache?.request.zip === zip.value ? editCache : null;
-    const response = await request("build", {zip: zip.value, recipe: recipe.value, reuse: cache?.request});
+    // An untouched preview can be built from the original to retain recipe
+    // notes and the breakdown of merged amounts. Manual edits take priority.
+    const text = preview?.original ?? recipe.value;
+    const response = await request("build", {zip: zip.value, recipe: text, cleanup: !!preview, reuse: cache?.request});
     for await (const data of events(response)) {
       if (data.id) {
-        trip = {...data, name: title.value.trim() || "Shopping list", recipe: recipe.value, created: Date.now()};
+        trip = {...data, name: title.value.trim() || "Shopping list", recipe: text, created: Date.now()};
         showTrip();
       } else if (data.store) {
         trip.store = data.store;

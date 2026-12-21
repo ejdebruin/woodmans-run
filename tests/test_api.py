@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -37,6 +38,37 @@ def test_build(server, monkeypatch):
     assert not results[3]["matched"]
     assert "problem" in results[4]
     assert results[-1]["done"]
+
+
+def test_cleanup_preview_matches_build_without_store_access(server, monkeypatch):
+    recipe = (Path(__file__).parent / "fixtures/pineapple-chicken.md").read_text(encoding="utf-8")
+    client = server.test_client()
+    monkeypatch.setattr(app, "slots", None)
+    assert client.post("/api/cleanup", json={"recipe": ""}).status_code == 400
+    preview = client.post("/api/cleanup", json={"recipe": recipe}).json["lines"]
+    assert len(preview) == 15
+    assert preview[1:4] == ["5 tsp cornstarch", "8 tsp vegetable oil", "6 1/2 tsp soy sauce"]
+    client.post("/api/account/signup", json=dict(user="cook", password="test-only", zip="53704"))
+    client.post("/api/settings", json=dict(user="cook", mergeIngredients=False))
+    assert len(client.post("/api/cleanup", json={"recipe": recipe}).json["lines"]) == 18
+    client.post("/api/settings", json=dict(user="cook", mergeIngredients=True))
+    queries = [item["query"] for item in app.parse_recipe(recipe) if item["query"] != "water"]
+    reuse = dict(zip="53704", store="Madison", queries=queries)
+    result = events(client.post("/api/build", json=dict(recipe=recipe, cleanup=True, reuse=reuse)))
+    items = result[0]["items"]
+    assert [item["label"] for item in items] == preview
+    assert items[0]["need"] == {"unit": "lb", "amount": 1}
+    assert items[3]["need"] == {"unit": "volume", "amount": 6.5}
+    assert len(items[3]["sources"]) == 2
+    assert result[-1]["done"]
+
+
+def test_water_only_cleanup_does_not_start_a_search(server, monkeypatch):
+    client = server.test_client()
+    monkeypatch.setattr(app, "slots", None)
+    body = dict(zip="53704", recipe="1 tsp water", cleanup=True)
+    assert client.post("/api/cleanup", json=body).json == {"lines": []}
+    assert client.post("/api/build", json=body).status_code == 400
 
 
 def test_rebuild_uses_no_search_slot_for_cached_queries(server, monkeypatch):
