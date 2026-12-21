@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>{{ title }} · Woodman’s Run</title>
+<style>
+body{font:16px/1.45 system-ui,sans-serif;color:#142f4c;margin:24px auto;padding:0 16px;max-width:640px}
+h1{font: bold 34px Georgia,serif;margin-bottom:0}
+label{display:flex;gap:12px;align-items:center;border-top:1px solid #ddd;padding:16px 0;break-inside:avoid;cursor:pointer}
+input{width:24px;height:24px;accent-color:#215e49;flex:none;margin:0}
+img{width:54px;height:54px}
+strong,small,b{display:block;overflow-wrap:anywhere}
+small{margin:3px 0;color:#586779}
+b{color:#215e49;font-size:14px}
+input:checked~span{text-decoration:line-through;opacity:.6}
+</style>
+<h1>{{ title }}</h1>
+<p>{{ store }} · Offline copy</p>
+{% for row in rows %}
+<label>
+  <input type="checkbox" {% if row.checked %}checked{% endif %}>
+  {% if images.get(row.image) %}<img alt="" src="{{ images[row.image] }}">{% endif %}
+  <span><strong>{{ row.raw }}</strong><small>{{ row.product }}</small><b>{{ row.place }}</b></span>
+</label>
+{% endfor %}
+<small>Checks on this copy last while it stays open. They won’t sync to Woodman’s Run.</small>
+</html>
