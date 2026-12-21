@@ -32,7 +32,16 @@ h1 em svg{position:absolute;left:0;bottom:-5px;width:101%;height:auto;fill:curre
 .panel,dialog{background:#fffefa;border:1px solid #d8d5c9;border-radius:20px;box-shadow:0 4px 0 #16314d0a,0 9px 25px #442b1006;padding:26px 32px 32px}
 .top label{font-size:26px;letter-spacing:-.035em;display:flex;align-items:center;gap:10px}
 .top label svg{color:var(--red);width:25px;height:25px}
-#sample{font-size:14px;gap:7px;color:var(--red)}
+.entry-actions,#suggestions{display:flex;align-items:center;gap:12px;font-size:14px}
+#find,#sample{gap:6px;color:var(--red)}
+#suggestions{flex-wrap:wrap;gap:6px;margin:10px 0}
+#suggestions button{border:1px solid #cbd1d5;border-radius:20px;padding:5px 12px}
+#suggestions button:hover,#suggestions button.active{background:var(--navy);color:white}
+#hint{margin:8px 0}
+#dish-search{display:flex;gap:10px;align-items:center;margin:12px 0}
+#dish-search input{margin:0;min-width:0}
+#dish-search .primary{width:auto;min-height:46px;padding:0 15px;font-size:15px}
+#dish-results button{justify-content:start;flex-direction:column;align-items:start;gap:3px;padding:12px 0}
 #sample:hover,#clear:hover,#sort:hover{text-decoration:underline}
 .paper{border:1px solid #cbd1d5;border-radius:11px;margin-top:15px;background:white;overflow:hidden}
 .paper:focus-within,input:focus{outline:2px solid #496d98;outline-offset:1px}
@@ -111,7 +120,8 @@ dialog form button{width:100%;margin:6px 0}
  .panel{padding:16px;border-radius:15px}
  .top label{font-size:21px;gap:6px}
  .top label svg{width:21px}
- #sample{font-size:13px;gap:5px}
+ .entry-actions{font-size:13px;gap:10px}
+ #find svg{display:none}
  .paper{margin-top:10px}
  textarea{font-size:16px;padding:12px 10px 12px 26px;line-height:30px;height:184px;background:linear-gradient(90deg,transparent 15px,#f5cbc8 15px 16px,transparent 16px),repeating-linear-gradient(transparent 0 29px,#e4ebf1 29px 30px) local;background-position:0 0,0 11px}
  .under{margin:0 1px 9px;font-size:13px}
@@ -132,6 +142,10 @@ dialog form button{width:100%;margin:6px 0}
  .item button{grid-column:4;grid-row:2;justify-self:end}
 }
 @media(max-width:410px){
+ .top{gap:4px}
+ .top label{font-size:19px}
+ .top label svg{display:none}
+ .entry-actions{gap:8px}
  nav.wrap{gap:11px;font-size:13px}
  .brand{font-size:19px}
  .brand img{width:27px}

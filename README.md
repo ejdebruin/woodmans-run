@@ -24,10 +24,16 @@ On macOS or Linux, create the environment with `python3 -m venv .venv`, then use
 
 ## Make a list
 
-1. Select **Try a sample** or paste one ingredient per line, up to 40 ingredients. Include quantities and units. For best results, omit instructions and put section headings on their own lines ending in a colon.
+1. Choose **Find a recipe** to search by dish name and fill the list, select **Try a sample**, or paste up to 40 ingredients. One ingredient per line works best. A single comma-separated list also works for simple items. On Wi-Fi, if the Paste button cannot access the clipboard, touch and hold inside the box and choose **Paste**.
 2. Enter your ZIP and optionally name the list. Select **Build shopping list**. Woodman’s chooses its default in-store branch for the ZIP. Verify the store shown above the list. If the site asks for a full address or selects another branch, try the store’s own ZIP.
 3. Check product names and package sizes. Use **Change** to pick another product or **Review** for uncertain results. A switch updates the photo and location. Some products only show a department such as Produce or Dairy. Missing locations stay blank or are labeled unavailable.
 4. Shop in aisle order or select **Recipe order**. Check off products as you go. **Edit ingredients** lets you rebuild a separate list. **My lists** reopens a saved list, including the selected products and checks.
+
+Start an ingredient name to see suggestions. Tap a suggestion or use the down arrow and Enter. Pasting a list can also show spelling fixes for several lines. You choose which fixes to apply. The app keeps the amounts and allows free text.
+
+The app strips copied checkboxes, bullets, and serving scale controls. When building the list, it converts generic terms to shopping defaults. For example, “neutral oil” becomes “vegetable oil”, “flour” becomes “all-purpose flour”, and “sugar” becomes “granulated sugar”. Specific choices like avocado oil and brown sugar stay unchanged. Use **Edit ingredients** to see the original wording or specify a different ingredient. The mappings live in `ingredients.py`.
+
+The server caches ingredient names from [TheMealDB](https://www.themealdb.com/api.php) for its lifetime. A small built-in pantry works if the catalog is unavailable. Suggestions run in your browser. Only recipe searches send the dish name to TheMealDB. The integration uses the development key by default. For deployment, review [the service terms](https://www.themealdb.com/terms_of_use.php) and configure `MEALDB_KEY` on the server.
 
 Matching is a suggestion based on the product title and store ranking. Recipe amounts do not determine the number of packages. The app does not validate dietary restrictions, inventory, or current placement. Saved lists keep their original results until you rebuild.
 
@@ -59,6 +65,8 @@ The Python server receives the recipe. ShopWoodman’s receives the ZIP and sear
 .\.venv\Scripts\python.exe -m pip install pytest
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+Run the separate paste and autocomplete tests with `node --test tests/ingredients.test.mjs` using Node 24. The app itself does not require Node.
 
 The default suite uses isolated temporary databases and skips live access. To include a real Madison ZIP lookup, flour and garlic searches, and a thumbnail check, run the following.
 

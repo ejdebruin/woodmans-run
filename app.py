@@ -12,6 +12,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ingredients import parse_recipe, rank
 from offline import photos
+from recipes import RecipeServiceError, ingredient_names, recipes_by_name
 from woodmans import LookupProblem, lookup, search_url
 
 slots = BoundedSemaphore(2)
@@ -77,6 +78,21 @@ def create_app(instance=None):
     @app.get("/")
     def home():
         return render_template("index.html")
+
+    @app.errorhandler(RecipeServiceError)
+    def recipe_error(_):
+        return jsonify(error="TheMealDB is unavailable. Try again or paste your ingredients."), 503
+
+    @app.get("/api/ingredients")
+    def ingredients():
+        return jsonify(ingredient_names())
+
+    @app.post("/api/recipes")
+    def recipes():
+        query = request.json.get("query")
+        if not isinstance(query, str) or not 2 <= len(query.strip()) <= 80:
+            return jsonify(error="Enter a recipe name with 2–80 characters."), 400
+        return jsonify(recipes_by_name(query.strip()))
 
     @app.get("/api/profile")
     def profile():
