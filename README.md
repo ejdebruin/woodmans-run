@@ -29,6 +29,16 @@ On macOS or Linux, create the environment with `python3 -m venv .venv`, then use
 3. Check product names and package sizes. Use **Change** to pick another product or **Review** for uncertain results. A switch updates the photo and location. Some products only show a department such as Produce or Dairy. Missing locations stay blank or are labeled unavailable.
 4. Shop in aisle order or select **Recipe order**. Check off products as you go. **Edit ingredients** lets you rebuild a separate list. **My lists** reopens a saved list, including the selected products and checks.
 
+### Repeated ingredients
+
+New lists combine matching amounts by default. For example, 2 cups flour for the batter and 1 cup all-purpose flour for the topping become **3 cups all-purpose flour**. Select **Change** on a combined item to see the original lines. The editor keeps the full recipe.
+
+Select your account name → **Settings** → **Merge repeated ingredients** to turn this on or off. The switch saves automatically across devices. Guest lists use the default. Saved lists stay unchanged. To apply your current setting to an old list, open it and select **Edit ingredients** and then **Build shopping list**.
+
+The app adds fractions and decimals exactly and converts compatible measurements within US volume, US weight, metric volume, or metric weight. Different ingredients, ranges, missing amounts, and incompatible measures such as cups and grams stay separate.
+
+### Entering ingredients
+
 Start an ingredient name to open a dropdown at the current line. Bold text shows the suggested additions. Tap a row or use the arrow keys and Enter. Escape closes the dropdown. Enter without a highlighted row starts a new line. When you paste a recipe, spelling suggestions show the original word crossed out. You choose which fixes to apply. The app keeps the amounts and allows free text.
 
 Autocomplete uses locally bundled, generated ingredient thumbnails for common foods. The shopping list uses the selected product photos from the store.

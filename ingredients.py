@@ -1,14 +1,8 @@
 """Conservative, line-oriented parsing. Always keep the original for shopping."""
 import re
 
-FRACTIONS = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞"
-NUMBER = rf"(?:\d+\s*/\s*\d+|(?:\d*\.\d+|\d+)(?:[ -]\d+/\d+| *[{FRACTIONS}])?|[{FRACTIONS}])"
-AMOUNT = rf"{NUMBER}(?:\s*(?:[-–—]|to)\s*{NUMBER})?"
-UNIT = (r"(?:cups?|c|tbsp?s?|tbls?p?s?|tablespoons?|tsps?|teaspoons?|fl\.? oz|ounces?|oz|pounds?|lbs?|"
-        r"kilograms?|kg|grams?|g|ml|milliliters?|liters?|l|quarts?|pints?|gallons?|"
-        r"pinch(?:es)?|dash(?:es)?|cans?|jars?|bags?|boxes|box|packages?|packets?|pkg|"
-        r"bunch(?:es)?|handfuls?|sticks?|slices?|heads?|sprigs?|stalks?|cloves?)\b\.?")
-PREFIX = re.compile(rf"^(?:about\s+)?(?:{AMOUNT}|an?\b)\s*(?:[- ]?{UNIT}\s*){{0,2}}(?:of\s+)?", re.I)
+from measurements import PREFIX, combine_items
+
 PREP = re.compile(r"^(?:(?:finely|coarsely|roughly|thinly|freshly|chopped|grated|peeled|"
                   r"sliced|softened|melted|divided|large|small|medium|ripe|packed|sifted)\s+)+", re.I)
 
@@ -66,7 +60,7 @@ def shopping_item(raw, query):
     return item
 
 
-def parse_recipe(text):
+def parse_recipe(text, *, merge=True):
     items = []
     lines = list(clean_lines(text))
     for index, line in enumerate(lines):
@@ -81,8 +75,7 @@ def parse_recipe(text):
         if len(raw) > 200:
             raise ValueError("Keep each ingredient under 201 characters, one per line.")
         query = re.sub(r"\([^)]*\)", " ", raw)
-        query = re.split(r",|;|\s+(?:to taste|as needed|for garnish|for (?:deep )?frying|"
-                         r"for cooking|for sautéing|for sauteing|plus more)\b", query, flags=re.I)[0]
+        query = re.split(r",|;|\s+(?:to taste|as needed|for|plus more)\b", query, flags=re.I)[0]
         query = " ".join(query.split())
         if not re.match(r"^\d+(\.\d+)?%", query):
             query = PREFIX.sub("", query).strip()
@@ -95,7 +88,7 @@ def parse_recipe(text):
             items.append(shopping_item(raw if len(parts) == 1 else part, part))
     if not 1 <= len(items) <= 40:
         raise ValueError("Enter between 1 and 40 ingredients, one per line.")
-    return items
+    return combine_items(items) if merge else items
 
 
 def tokens(text):

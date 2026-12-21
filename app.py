@@ -57,6 +57,10 @@ def create_app(instance=None):
             CREATE TABLE IF NOT EXISTS users (
                 username TEXT PRIMARY KEY, password TEXT NOT NULL, zip TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS user_settings (
+                username TEXT PRIMARY KEY REFERENCES users(username),
+                merge_ingredients INTEGER NOT NULL DEFAULT 1
+            );
             CREATE TABLE IF NOT EXISTS lists (
                 username TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
                 PRIMARY KEY (username, id)
@@ -137,6 +141,31 @@ def create_app(instance=None):
         session.permanent = True
         return profile()
 
+    def merge_enabled():
+        user = session.get("user")
+        if not user:
+            return True
+        row = database().execute(
+            "SELECT merge_ingredients FROM user_settings WHERE username=?", (user,)
+        ).fetchone()
+        return row is None or bool(row[0])
+
+    @app.route("/api/settings", methods=["GET", "POST"])
+    def settings():
+        user = session.get("user")
+        if not user or (request.method == "POST" and request.json.get("user") != user):
+            return jsonify(error="Sign in again to change settings."), 401
+        if request.method == "POST":
+            enabled = request.json.get("mergeIngredients")
+            if not isinstance(enabled, bool):
+                return jsonify(error="Select whether to merge ingredients."), 400
+            with database() as db:
+                db.execute(
+                    "INSERT INTO user_settings (username, merge_ingredients) VALUES (?, ?) "
+                    "ON CONFLICT(username) DO UPDATE SET merge_ingredients=excluded.merge_ingredients",
+                    (user, enabled))
+        return jsonify(mergeIngredients=merge_enabled())
+
     @app.post("/api/lists/<list_id>")
     def save(list_id):
         user = session.get("user")
@@ -171,7 +200,7 @@ def create_app(instance=None):
         if not isinstance(text, str) or len(text) > 8500:
             return jsonify(error="Paste up to 40 ingredients."), 400
         try:
-            items = parse_recipe(text)
+            items = parse_recipe(text, merge=merge_enabled())
         except ValueError as err:
             return jsonify(error=str(err)), 400
         for item in items:

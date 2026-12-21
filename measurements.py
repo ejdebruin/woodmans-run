@@ -1,0 +1,136 @@
+"""Exact recipe arithmetic for shopping lists. Never infer weight from volume."""
+from fractions import Fraction
+import re
+from typing import NamedTuple
+import unicodedata
+
+
+class Unit(NamedTuple):
+    family: str
+    scale: int
+    singular: str
+    plural: str
+
+
+# Each family shares one base unit. Package counts only combine with like counts.
+UNITS = {}
+
+
+def register(family, scale, singular, plural, *aliases):
+    unit = Unit(family, scale, singular, plural)
+    for name in (singular, plural, *aliases):
+        UNITS[name] = unit
+
+
+register("volume", 1, "tsp", "tsp", "teaspoon", "teaspoons", "tsps")
+register("volume", 3, "tbsp", "tbsp", "tablespoon", "tablespoons", "tbs", "tbsps", "tbl", "tbls", "tblsp", "tblsps")
+register("volume", 6, "fl oz", "fl oz", "fl. oz", "fluid ounce", "fluid ounces")
+register("volume", 48, "cup", "cups", "c")
+register("volume", 96, "pint", "pints")
+register("volume", 192, "quart", "quarts")
+register("volume", 768, "gallon", "gallons")
+register("metric volume", 1, "ml", "ml", "milliliter", "milliliters")
+register("metric volume", 1000, "l", "l", "liter", "liters")
+register("weight", 1, "oz", "oz", "ounce", "ounces")
+register("weight", 16, "lb", "lb", "lbs", "pound", "pounds")
+register("metric weight", 1, "g", "g", "gram", "grams")
+register("metric weight", 1000, "kg", "kg", "kilogram", "kilograms")
+for noun in ("can", "jar", "bag", "packet", "handful", "stick", "slice", "head", "sprig", "stalk", "clove"):
+    register(noun, 1, noun, noun + "s")
+for noun in ("pinch", "dash", "box", "bunch"):
+    register(noun, 1, noun, noun + "es")
+register("package", 1, "package", "packages", "pkg")
+COUNT = Unit("count", 1, "", "")
+
+FRACTIONS = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞"
+NUMBER = rf"(?:\d+\s*/\s*\d+|(?:\d*\.\d+|\d+)(?:[ -]\d+/\d+| *[{FRACTIONS}])?|[{FRACTIONS}])"
+AMOUNT = rf"{NUMBER}(?:\s*(?:[-–—]|to)\s*{NUMBER})?"
+UNIT = r"(?:" + "|".join(map(re.escape, UNITS)) + r")\b\.?"
+PREFIX = re.compile(
+    rf"^(?P<about>about\s+)?(?P<amount>{AMOUNT}|an?\b)\s*"
+    rf"(?:-?(?P<unit>{UNIT})\s*)?(?:-?(?P<second>{UNIT})\s*)?(?:of\s+)?", re.I)
+
+
+def quantity(value):
+    if value in ("a", "an"):
+        return Fraction(1)
+    if value[-1] in FRACTIONS:
+        glyph = unicodedata.normalize("NFKC", value[-1]).replace("⁄", "/")
+        value = value[:-1] + " " + glyph
+    value = re.sub(r"\s*/\s*", "/", value)
+    return sum(Fraction(part) for part in value.replace("-", " ").split())
+
+
+def format_amount(value):
+    whole, remainder = divmod(value, 1)
+    if not remainder:
+        return str(whole)
+    return f"{whole} {remainder}" if whole else str(remainder)
+
+
+# Only combine known singular/plural pairs. A loose product or token match can
+# mistakenly collapse ingredients such as eggs and egg whites.
+PLURALS = {
+    name: name + "s" for name in (
+        "egg", "egg white", "egg yolk", "onion", "green onion", "carrot", "lemon",
+        "lime", "apple", "banana", "bell pepper", "chicken breast", "mushroom",
+    )
+}
+PLURALS.update({"tomato": "tomatoes", "potato": "potatoes"})
+
+
+def measurement(item):
+    raw = " ".join(item["raw"].lower().split())
+    raw = re.sub(r"\((?:for\b[^)]*|divided|sifted|melted)\)", "", raw).strip()
+    match = PREFIX.match(raw)
+    if not match or match["about"] or match["second"]:
+        return None
+    if not re.fullmatch(rf"{NUMBER}|an?", match["amount"]):
+        return None
+    # Do not add percentages, sized packs, optional extras or compound amounts.
+    rest = raw[match.end():]
+    if not rest or rest.startswith(("%", "-", "/")) or re.search(r"[()+]|\b(?:optional|plus)\b", raw):
+        return None
+    try:
+        amount = quantity(match["amount"])
+    except (ValueError, ZeroDivisionError):
+        return None
+    unit = UNITS.get((match["unit"] or "").rstrip("."), COUNT)
+    if unit == COUNT and re.match(r"garlic cloves?\b", rest):
+        unit = UNITS["clove"]
+    name = re.sub(r"^all[ ‑–]purpose flour$", "all-purpose flour", item["query"])
+    if unit == COUNT:
+        size = re.match(r"(small|medium|large)\s+", rest)
+        name = (size[0] if size else "") + PLURALS.get(name, name)
+    return name, unit, amount
+
+
+def combine_items(items):
+    """Keep first occurrence order and preserve original lines for review."""
+    groups = {}
+    result = []
+    for item in items:
+        measured = measurement(item)
+        if measured is None:
+            result.append(item)
+            continue
+        name, unit, amount = measured
+        key = (name, unit.family)
+        if key not in groups:
+            groups[key] = (len(result), [])
+            result.append(item)
+        groups[key][1].append((item, unit, amount))
+
+    for (name, _), (index, entries) in groups.items():
+        if len(entries) == 1:
+            continue
+        total = sum(amount * unit.scale for _, unit, amount in entries)
+        # Prefer the largest recipe unit that gives a familiar kitchen fraction.
+        units = sorted({unit for _, unit, _ in entries}, key=lambda u: -u.scale)
+        unit = next((u for u in units if (total / u.scale).denominator <= 8), units[-1])
+        value = total / unit.scale
+        label = unit.singular if value <= 1 else unit.plural
+        combined = " ".join(filter(None, (format_amount(value), label, name)))
+        result[index] = {"raw": combined, "query": result[index]["query"],
+                         "sources": [item["raw"] for item, _, _ in entries]}
+    return result
