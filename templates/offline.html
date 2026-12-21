@@ -14,6 +14,9 @@ strong,small,b{display:block;overflow-wrap:anywhere}
 small{margin:3px 0;color:#586779}
 b{color:#215e49;font-size:14px}
 input:checked~span{text-decoration:line-through;opacity:.6}
+.amount{color:#126348;font:bold 13px Georgia,serif;white-space:nowrap;margin-left:6px}
+.total{display:flex;justify-content:space-between;align-items:center;border-top:2px solid;padding-top:14px}
+.total .amount{font-size:21px}
 </style>
 <h1>{{ title }}</h1>
 <p>{{ store }} · Offline copy</p>
@@ -21,8 +24,12 @@ input:checked~span{text-decoration:line-through;opacity:.6}
 <label>
   <input type="checkbox" {% if row.checked %}checked{% endif %}>
   {% if images.get(row.image) %}<img alt="" src="{{ images[row.image] }}">{% endif %}
-  <span><strong>{{ row.raw }}</strong><small>{{ row.product }}</small><b>{{ row.place }}</b></span>
+  <span><strong>{{ row.raw }}{% if row.price %} <span class="amount">{{ row.price }}</span>{% endif %}</strong><small>{{ row.product }}</small><b>{{ row.place }}</b></span>
 </label>
 {% endfor %}
+{% if total %}
+<strong class="total">Estimated total <span class="amount">{{ total }}</span></strong>
+<small>{{ note }} Store prices may vary.</small>
+{% endif %}
 <small>Checks on this copy last while it stays open. They won’t sync to Woodman’s Run.</small>
 </html>

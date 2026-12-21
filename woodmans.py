@@ -3,6 +3,7 @@ import re
 from urllib.parse import urlencode, urlparse
 
 from playwright.sync_api import Error, TimeoutError, sync_playwright
+from pricing import card_price
 
 STORE = "https://shopwoodmans.com/store/woodmans-food-markets/"
 IN_STORE = re.compile(r"^In-Store\b", re.I)
@@ -45,8 +46,11 @@ def product(card):
         "www.instacart.com", "shopwoodmans.com", "d2lnr5mha7bycj.cloudfront.net"
     }:
         photo = ""
-    return dict(name=name, size=size, image=photo, aisle=aisle, shelf=shelf,
-                department=department)
+    result = dict(name=name, size=size, image=photo, aisle=aisle, shelf=shelf,
+                  department=department)
+    if price := card_price(lines, size):
+        result["price"] = price
+    return result
 
 
 def choose_store(page, zipcode):

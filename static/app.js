@@ -1,8 +1,11 @@
 import {completionParts, corrections, formatPaste, pantry, suggest, thumbnailPosition} from "./ingredients.js";
+import {estimate, quote, selected} from "./pricing.js";
 
 const $ = selector => document.querySelector(selector);
 const recipe = $("#recipe"), zip = $("#zip"), title = $("#title"), modal = $("#modal");
 const content = $("#dialog-content");
+const accessLogin = $("#account").hasAttribute("data-access");
+const googleOnly = $("#account").hasAttribute("data-google-only");
 let profile = {user: null, lists: []};
 let trip, searching = false, recipeOrder = false;
 let pendingSave = Promise.resolve();
@@ -33,13 +36,15 @@ function dialog(name) {
 }
 $("#dismiss").onclick = () => modal.close();
 
-async function request(path, body) {
+async function request(path, body, signal) {
   const response = await fetch("/api/" + path, body === undefined ? {} : {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal
   });
   if (!response.ok) {
     const info = await response.json().catch(() => ({}));
-    throw new Error(info.error || "The server couldn’t complete that request.");
+    const error = new Error(info.error || "The server couldn’t complete that request.");
+    error.status = response.status;
+    throw error;
   }
   return response;
 }
@@ -297,11 +302,50 @@ $("#edit").onclick = () => {
 
 async function setProfile(data) {
   await pendingSave;
+  if ((accessLogin || googleOnly) && !data.user) throw new Error("Couldn’t load your account. Refresh to try again.");
   profile = data.user ? data : JSON.parse(localStorage.getItem("guest") || '{"lists":[]}');
   $("#account span").textContent = profile.user || "Sign in";
   zip.value = profile.zip || "";
   if (trip) editor(true);
   modal.close();
+  if (profile.user && !profile.zip) welcome();
+}
+
+async function signOut() {
+  await pendingSave;
+  if (accessLogin) return window.location.replace("/cdn-cgi/access/logout");
+  const response = await request("account/logout", {});
+  if (googleOnly) return window.location.replace("/");
+  await setProfile(await response.json());
+  editor(true);
+}
+
+function welcome() {
+  dialog("Welcome to Woodman’s Run");
+  const form = $("#welcome-form").content.firstElementChild.cloneNode(true);
+  const input = form.elements.zip;
+  const alert = form.querySelector("[role=alert]");
+  const submit = form.querySelector(".primary");
+  $("#dismiss").hidden = true;
+  modal.oncancel = event => event.preventDefault();
+  modal.addEventListener("close", () => {
+    $("#dismiss").hidden = false;
+    modal.oncancel = null;
+  }, {once:true});
+  form.querySelector('[type="button"]').onclick = signOut;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      await setProfile(await (await request("onboard", {user: profile.user, zip: input.value})).json());
+    } catch (err) {
+      alert.hidden = false;
+      alert.textContent = err.message;
+      submit.disabled = false;
+    }
+  };
+  content.append(form);
+  input.focus();
 }
 
 function shoppingSettings() {
@@ -319,27 +363,43 @@ function shoppingSettings() {
   status.setAttribute("role", "status");
   const user = profile.user;
   label.append(node("span", "Merge repeated ingredients"), toggle);
-  section.append(node("summary", "Settings"), label, help, status);
+  const priceLabel = node("label", "", "row");
+  const prices = node("input");
+  prices.type = "checkbox";
+  prices.setAttribute("role", "switch");
+  prices.checked = profile.showPrices !== false;
+  prices.disabled = true;
+  priceLabel.append(node("span", "Show prices"), prices);
+  section.append(node("summary", "Settings"), label, help, priceLabel,
+    node("small", "Show product prices and estimated totals on your lists."), status);
 
-  async function sync(save) {
-    toggle.disabled = true;
+  async function sync(field) {
+    toggle.disabled = prices.disabled = true;
+    const save = Boolean(field);
     status.textContent = save ? "Saving…" : "Loading…";
     try {
-      const body = save ? {user, mergeIngredients: toggle.checked} : undefined;
+      const body = save ? {user, [field]: field === "showPrices" ? prices.checked : toggle.checked} : undefined;
       const data = await (await request("settings", body)).json();
       toggle.checked = data.mergeIngredients;
-      toggle.disabled = false;
+      prices.checked = data.showPrices !== false;
+      toggle.disabled = prices.disabled = false;
+      if (profile.user === user && profile.showPrices !== prices.checked) {
+        profile.showPrices = prices.checked;
+        if (trip) render();
+      }
       status.textContent = save ? "Saved to your account" : "";
     } catch (err) {
       if (save) {
-        toggle.checked = !toggle.checked;
-        toggle.disabled = false;
+        const changed = field === "showPrices" ? prices : toggle;
+        changed.checked = !changed.checked;
+        prices.disabled = toggle.disabled = false;
       }
       status.textContent = err.message;
       if (!section.isConnected) message("#notice", err.message);
     }
   }
-  toggle.onchange = () => { pendingSave = pendingSave.then(() => sync(true)); };
+  toggle.onchange = () => { pendingSave = pendingSave.then(() => sync("mergeIngredients")); };
+  prices.onchange = () => { pendingSave = pendingSave.then(() => sync("showPrices")); };
   pendingSave.then(() => sync(false));
   return section;
 }
@@ -350,15 +410,12 @@ function account(signup = false) {
     content.append(node("p", profile.user + " · Store ZIP " + profile.zip),
       node("p", "Use a different ZIP on your next list to update your saved store area."),
       shoppingSettings(),
-      action("Sign out", async () => {
-        await pendingSave;
-        await setProfile(await (await request("account/logout", {})).json());
-        editor(true);
-      }, "primary"));
+      action("Sign out", signOut, "primary"));
     return;
   }
   dialog(signup ? "Create an account" : "Sign in");
   const form = $("#account-form").content.firstElementChild.cloneNode(true);
+  if (signup) form.querySelectorAll(".google-button,.divider").forEach(el => el.remove());
   const fields = form.elements;
   fields.zip.parentElement.hidden = !signup;
   fields.zip.required = signup;
@@ -387,8 +444,11 @@ function account(signup = false) {
 }
 $("#account").onclick = () => account();
 
+const ownerOf = doc => doc.sharing?.owner || profile.user;
+const sameList = (a, b) => a?.id === b.id && ownerOf(a) === ownerOf(b);
+
 function save(doc, remove = false, rememberZip = false) {
-  profile.lists = profile.lists.filter(item => item.id !== doc.id);
+  profile.lists = profile.lists.filter(item => !sameList(item, doc));
   if (!remove) profile.lists.unshift(doc);
   if (rememberZip && doc.store) profile.zip = doc.zip;
   const user = profile.user;
@@ -410,7 +470,8 @@ async function library() {
     profile = fresh;
   }
   dialog("My lists");
-  content.append(node("p", profile.user ? "Saved to your account." :
+  if (profile.user) content.append(action("Join a list", joinList, "invite-action"));
+  content.append(node("p", profile.user ? "Lists stay private until you share them." :
     "Saved in this browser. Sign in before building a list to open it on other devices."));
   if (!profile.lists.length) content.append(node("strong", "No lists yet."));
   for (const doc of profile.lists) {
@@ -420,13 +481,19 @@ async function library() {
       modal.close();
       showTrip();
     });
+    const member = ownerOf(doc) !== profile.user;
+    if (doc.sharing) open.append(node("small", member ? "From " + ownerOf(doc) : "Shared by you", "shared-label"));
     open.append(node("small", [doc.store || doc.zip, doc.items.length + " items",
       new Date(doc.created).toLocaleDateString()].join(" · ")));
-    row.append(open, action("Delete", () => {
-      if (!confirm("Delete “" + doc.name + "”?")) return;
-      save(doc, true);
-      if (trip?.id === doc.id) editor(true);
-      library();
+    row.append(open, action(member ? "Leave" : "Delete", async () => {
+      if (!confirm((member ? "Leave" : "Delete") + " “" + doc.name + "”" +
+          (!member && doc.sharing ? " for everyone" : "") + "?")) return;
+      try {
+        if (member) await changeList(doc, {action:"leave"});
+        else save(doc, true);
+        if (sameList(trip, doc)) editor(true);
+        await library();
+      } catch (err) { message("#notice", err.message); modal.close(); }
     }));
     content.append(row);
   }
@@ -434,7 +501,231 @@ async function library() {
 }
 $("#library").onclick = () => library().catch(err => message("#notice", err.message));
 
-const selected = item => item.choices?.[item.index];
+function householdPath(doc) {
+  return "household/" + encodeURIComponent(ownerOf(doc)) + "/" + doc.id;
+}
+
+let changeNumber = 0, polling = false;
+function changeList(doc, change) {
+  const user = profile.user;
+  const path = householdPath(doc);
+  const sequence = ++changeNumber;
+  const task = pendingSave.then(async () => {
+    const result = await (await request(path, {user, ...change})).json();
+    // Don't replace a newer optimistic checkmark with an earlier response.
+    if (trip === doc && sequence === changeNumber && !result.left) {
+      trip = result;
+      render();
+    }
+    return result;
+  });
+  pendingSave = task.catch(() => {});
+  return task;
+}
+
+function updateItem(item, action) {
+  if (!profile.user) return save(trip);
+  const doc = trip;
+  changeList(doc, {action, position: doc.items.indexOf(item), raw: item.raw,
+    checked:item.checked, index:item.index, buyMilli:item.buyMilli}).catch(err => {
+    message("#notice", "Change wasn’t saved. " + err.message);
+    if (trip === doc) refreshList(true);
+  });
+}
+
+async function refreshList(force = false) {
+  if (!trip || polling || searching || document.hidden || modal.open || !profile.user ||
+      (!force && !trip.sharing)) return;
+  polling = true;
+  const doc = trip, sequence = changeNumber;
+  try {
+    await pendingSave;
+    if (trip !== doc) return;
+    const latest = await (await request(householdPath(doc))).json();
+    if (trip !== doc || modal.open || sequence !== changeNumber) return;
+    if (JSON.stringify(latest) !== JSON.stringify(doc)) {
+      trip = latest;
+      render();
+    }
+    if ($("#sync-info").dataset.offline) {
+      delete $("#sync-info").dataset.offline;
+      render();
+    }
+  } catch (err) {
+    if (trip !== doc) return;
+    if (err.status === 404) {
+      editor(true);
+      message("#notice", "This list is no longer available.");
+    } else {
+      $("#sync-info").textContent = "Updates paused · Retrying…";
+      $("#sync-info").dataset.offline = "true";
+    }
+  } finally { polling = false; }
+}
+setInterval(refreshList, 5000);
+document.addEventListener("visibilitychange", () => refreshList());
+
+function joinList() {
+  dialog("Join a list");
+  const form = node("form");
+  const label = node("label", "Invite code");
+  const input = node("input");
+  input.required = true;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  label.append(input);
+  const status = node("p");
+  status.setAttribute("role", "status");
+  const submit = node("button", "Join list", "primary");
+  form.append(label, status, submit);
+  content.append(node("p", "Ask the list owner for a one-time code. Your other lists stay private."), form);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      const response = await request("join", {user:profile.user, code:input.value});
+      trip = await response.json();
+      modal.close();
+      showTrip();
+    } catch (err) { status.textContent = err.message; submit.disabled = false; }
+  };
+  input.focus();
+}
+
+function sharingDialog() {
+  dialog("Share this list");
+  const doc = trip;
+  const status = node("p");
+  status.setAttribute("role", "status");
+  async function manage(action, member) {
+    for (const el of content.querySelectorAll("button")) el.disabled = true;
+    try {
+      await changeList(doc, {action, member});
+      if (status.isConnected && modal.open) sharingDialog();
+    } catch (err) {
+      status.textContent = err.message;
+      for (const el of content.querySelectorAll("button")) el.disabled = false;
+    }
+  }
+  content.append(node("p", "Anyone you invite can see this recipe and store ZIP, add items, change products and check off purchases."));
+  if (doc.sharing?.code) {
+    const code = node("input", "", "invite-code");
+    code.readOnly = true;
+    code.value = doc.sharing.code;
+    code.setAttribute("aria-label", "One-time invite code");
+    code.onclick = () => code.select();
+    const buttons = node("div", "", "row");
+    buttons.append(action("Copy code", async () => {
+      try {
+        await navigator.clipboard.writeText(code.value);
+        status.textContent = "Code copied.";
+      } catch { code.select(); status.textContent = "Copy the selected code."; }
+    }), action("Cancel invite", () => manage("cancel")));
+    content.append(node("p", "Send this code privately. It works once within 24 hours. Sign in and open My lists → Join a list to use it."), code, buttons);
+  } else {
+    content.append(action("Create invite code", () => manage("invite"), "primary"));
+  }
+  content.append(status);
+  for (const member of doc.sharing?.members || []) {
+    const row = node("div", "", "row member");
+    row.append(node("strong", member), action("Remove", () => {
+      if (confirm("Remove " + member + " from this list?")) manage("remove", member);
+    }));
+    content.append(row);
+  }
+}
+$("#share-list").onclick = async () => {
+  await pendingSave;
+  if (trip) sharingDialog();
+};
+
+$("#add-items").onclick = () => {
+  dialog("Add items");
+  const doc = trip;
+  const form = node("form");
+  const input = node("textarea");
+  input.placeholder = "2 cups rice\n1 bell pepper";
+  input.required = true;
+  input.maxLength = 8500;
+  input.setAttribute("aria-label", "Additional ingredients");
+  const status = node("p", "One ingredient per line. Room for " + (40 - doc.items.length) + " more.");
+  status.setAttribute("role", "status");
+  const submit = node("button", "Add to list", "primary");
+  form.append(input, status, submit);
+  content.append(node("p", "Look up new items at Woodman’s " + doc.store + "."), form);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    submit.disabled = input.disabled = true;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    modal.addEventListener("close", cancel, {once:true});
+    try {
+      status.textContent = "Finding items…";
+      const response = await request("build", {zip:doc.zip, recipe:input.value}, controller.signal);
+      let items, store, done = false;
+      for await (const data of events(response)) {
+        if (data.error) throw new Error(data.error);
+        if (data.items) items = data.items;
+        if (data.store) store = data.store;
+        if (data.query) {
+          status.textContent = "Looking up " + data.query + "…";
+          for (const item of items.filter(it => it.query === data.query)) {
+            Object.assign(item, data, {index:data.matched ? 0 : -1});
+          }
+        }
+        if (data.done) done = true;
+      }
+      if (!done || !store) throw new Error("Search interrupted. Try again.");
+      if (!form.isConnected || !modal.open || trip !== doc) return;
+      await changeList(doc, {action:"append", items, store, zip:doc.zip});
+      if (form.isConnected) modal.close();
+    } catch (err) {
+      status.textContent = err.message;
+      submit.disabled = input.disabled = false;
+    } finally { modal.removeEventListener("close", cancel); }
+  };
+  input.focus();
+};
+
+function pricedName(name, cost) {
+  const line = node("span", "", "priced-name");
+  line.append(node("strong", name));
+  if (cost && profile.showPrices !== false) {
+    const tag = node("span", cost.label, "item-price");
+    if (cost.original) {
+      const old = node("del", cost.original);
+      old.setAttribute("aria-label", "Was " + cost.original);
+      tag.append(old);
+    }
+    line.append(tag);
+  }
+  return line;
+}
+
+function purchaseForm(item, cost) {
+  const form = node("form", "", "purchase");
+  const unit = cost.weight ? "Pounds" : selected(item).price.unit === "each" ? "Quantity" : "Packages";
+  const label = node("label", unit);
+  const input = node("input");
+  input.type = "number";
+  input.inputMode = cost.weight ? "decimal" : "numeric";
+  input.min = input.step = cost.weight ? "0.001" : "1";
+  input.max = "999";
+  input.required = true;
+  input.value = cost.milli === null ? "" : cost.milli / 1000;
+  input.placeholder = cost.weight ? "lb" : "Qty";
+  label.append(input);
+  const submit = node("button", "Apply", "primary");
+  form.append(label, node("span", cost.rate + (cost.weight ? "" : " each")), submit);
+  form.onsubmit = event => {
+    event.preventDefault();
+    item.buyMilli = Math.round(input.valueAsNumber * 1000);
+    modal.close();
+    render();
+    updateItem(item, "quantity");
+  };
+  return form;
+}
 function locationOf(product) {
   return [product.aisle ? "Aisle " + product.aisle : product.department,
     product.shelf && "Shelf " + product.shelf].filter(Boolean).join(" · ") || "Location unavailable";
@@ -457,17 +748,23 @@ function choose(item) {
     content.append(node("strong", "Combined from your recipe"), breakdown);
   }
   content.append(node("p", "Showing results for “" + item.query + "” at " + (trip.store || trip.zip)));
+  const current = quote(item);
+  if (current && profile.showPrices !== false) content.append(purchaseForm(item, current));
   for (const [i, product] of (item.choices || []).entries()) {
     const option = action("", () => {
+      if (item.index !== i) delete item.buyMilli;
       item.index = i;
       item.checked = false;
       modal.close();
       render();
-      save(trip);
+      updateItem(item, "choose");
     }, "choice");
     photo(option, product);
-    const copy = node("span", product.name, "copy");
-    copy.append(node("small", [product.size, locationOf(product)].filter(Boolean).join(" · ")));
+    option.setAttribute("aria-pressed", String(item.index === i));
+    const cost = profile.showPrices !== false && quote(item, product);
+    const copy = node("span", "", "copy");
+    copy.append(pricedName(product.name, cost));
+    copy.append(node("small", [product.size, cost?.cents != null && cost.detail, locationOf(product)].filter(Boolean).join(" · ")));
     option.append(copy);
     content.append(option);
   }
@@ -479,9 +776,10 @@ function choose(item) {
   content.append(link);
   if (selected(item)) content.append(action("Keep ingredient without a product", () => {
     item.index = -1;
+    delete item.buyMilli;
     modal.close();
     render();
-    save(trip);
+    updateItem(item, "choose");
   }));
 }
 
@@ -497,6 +795,13 @@ function progress() {
   $("progress").value = count;
   $("#progress-label").textContent = searching && !trip.store ? "Finding your store…" :
     count + " of " + trip.items.length + (searching ? " searched…" : " picked up");
+  $("#estimate").hidden = searching || profile.showPrices === false;
+  if (!$("#estimate").hidden) {
+    const totals = estimate(trip.items);
+    $("#list-total").textContent = totals.total;
+    $("#cart-total").textContent = totals.cart;
+    message("#price-note", totals.note);
+  }
 }
 
 function orderedItems() {
@@ -509,6 +814,13 @@ function orderedItems() {
 
 function render() {
   $("#trip-title").textContent = trip.name;
+  $("#list-actions").hidden = !profile.user || !trip.store || searching;
+  $("#share-list").hidden = ownerOf(trip) !== profile.user;
+  $("#share-list").textContent = trip.sharing ? "Manage sharing" : "Share list";
+  $("#sync-info").textContent = ownerOf(trip) !== profile.user ? "From " + ownerOf(trip) :
+    trip.sharing?.count ? "Shared · " + trip.sharing.count + " joined" : "";
+  $("#edit").textContent = trip.sharing ? "← Edit a copy" : "← Edit ingredients";
+  $("#add-items").disabled = trip.items.length >= 40;
   $("#branch").textContent = [trip.store && "Woodman’s " + trip.store, "ZIP " + trip.zip].filter(Boolean).join(" · ");
   message("#issue", trip.error);
   progress();
@@ -526,13 +838,14 @@ function render() {
       item.checked = check.checked;
       row.classList.toggle("checked", check.checked);
       progress();
-      save(trip);
+      updateItem(item, "check");
     };
     row.append(check);
     photo(row, product);
     const copy = node("div", "", "copy");
-    copy.append(node("strong", item.label || item.raw));
-    if (product) copy.append(node("small", [product.name, product.size].filter(Boolean).join(" · ")));
+    const cost = profile.showPrices !== false && quote(item, product);
+    copy.append(pricedName(item.label || item.raw, cost));
+    if (product) copy.append(node("small", [product.name, product.size, cost?.detail].filter(Boolean).join(" · ")));
     const status = item.problem || (item.choices?.length ? "Review matches" :
       item.choices ? "No matches" : searching ? "Searching…" : "Not searched");
     row.append(copy, node("span", product ? locationOf(product) : status, product ? "place" : "place review"));
@@ -564,13 +877,17 @@ $("#download").onclick = async event => {
   try {
     const rows = orderedItems().map(item => {
       const p = selected(item);
+      const cost = profile.showPrices !== false && quote(item);
       return {
         raw: item.label || item.raw, checked: item.checked, image: p?.image || "",
         place: p ? locationOf(p) : "Unmatched",
-        product: p ? [p.name, p.size].filter(Boolean).join(" · ") : ""
+        price: cost?.label || "",
+        product: p ? [p.name, p.size, cost?.cents != null && cost.detail].filter(Boolean).join(" · ") : ""
       };
     });
-    const response = await request("export", {rows, title: trip.name, store: $("#branch").textContent});
+    const totals = profile.showPrices !== false ? estimate(trip.items) : undefined;
+    const response = await request("export", {rows, title: trip.name, store: $("#branch").textContent,
+      total:totals?.total, note:totals?.note});
     const link = node("a");
     link.href = URL.createObjectURL(await response.blob());
     link.download = "woodmans-list.html";
@@ -642,4 +959,6 @@ $("#recipe-form").onsubmit = async event => {
 busy(true);
 request("profile").then(response => response.json()).then(setProfile)
   .catch(() => message("#notice", "Couldn’t load saved lists. Refresh to try again."))
-  .finally(() => busy(false));
+  .finally(() => {
+    if ((!accessLogin && !googleOnly) || profile.user) busy(false);
+  });
