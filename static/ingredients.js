@@ -8,6 +8,7 @@ export const pantry = [
   "sour cream", "heavy cream", "yogurt", "greek yogurt", "bread", "rice", "pasta",
   "spaghetti", "chicken", "chicken breast", "chicken breasts", "chicken broth",
   "ground beef", "ground turkey", "bacon", "salmon", "olive oil", "vegetable oil",
+  "extra virgin olive oil", "light olive oil", "pure olive oil",
   "neutral oil", "cooking oil", "granulated sugar", "ground black pepper",
   "salt", "pepper", "black pepper", "garlic", "garlic powder", "onion", "onions",
   "tomato", "tomatoes", "diced tomatoes", "tomato sauce", "tomato paste", "spinach",
@@ -33,6 +34,33 @@ export function formatPaste(text) {
 }
 
 const normalize = text => text.toLowerCase().replace(/[-\s]+/g, " ").trim();
+
+// The middle span is what the shopper typed. Emphasize the suggested additions.
+export function completionParts(name, typed) {
+  const term = normalize(typed);
+  const index = normalize(name).indexOf(term);
+  if (index < 0 || !term) return [name, "", ""];
+  return [name.slice(0, index), name.slice(index, index + term.length), name.slice(index + term.length)];
+}
+
+// Rows of the local pantry sprite. Unpictured terms use the search icon.
+const thumbnailNames = [
+  "olive oil|extra virgin olive oil|light olive oil|pure olive oil", "garlic|garlic bulb", "tomato|tomatoes", "onion|onions|yellow onion", "broccoli", "carrot|carrots",
+  "milk|whole milk", "egg|eggs", "butter|unsalted butter|salted butter", "flour|all-purpose flour|plain flour", "sugar|granulated sugar|white sugar", "cheese|cheddar cheese|cheddar",
+  "chicken|chicken breast|chicken breasts", "ground beef|minced beef", "bacon", "salmon", "rice|white rice", "spaghetti|pasta",
+  "apple|apples", "banana|bananas", "lemon|lemons", "lime|limes", "strawberry|strawberries", "blueberry|blueberries",
+  "spinach|baby spinach", "potato|potatoes", "bell pepper|green bell pepper", "basil|fresh basil", "green onion|green onions|scallions", "avocado|avocados",
+  "cinnamon|ground cinnamon", "vanilla|vanilla extract", "black pepper|peppercorns", "bread", "honey", "soy sauce"
+];
+const thumbnailIndex = new Map(thumbnailNames.flatMap((entry, i) =>
+  entry.split("|").map(name => [name, i])));
+
+export function thumbnailPosition(name) {
+  const index = thumbnailIndex.get(name);
+  if (index === undefined) return null;
+  const y = [1.8, 23, 44, 63, 81.5, 100][Math.floor(index / 6)];
+  return (index % 6) * 20 + "% " + y + "%";
+}
 
 // One edit for short words, up to two for longer names like "spaghetti".
 function close(a, b, budget = a.length >= 7 ? 2 : 1) {

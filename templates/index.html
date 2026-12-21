@@ -46,9 +46,10 @@
         </div>
       </div>
       <div class="paper">
-        <textarea id="recipe" maxlength="8500" required spellcheck="true" aria-describedby="hint" aria-controls="suggestions" aria-autocomplete="list" placeholder="Paste a list or start typing…&#10;2 cups all-purpose flour&#10;1 cup whole milk&#10;2 large eggs"></textarea>
+        <textarea id="recipe" maxlength="8500" required spellcheck="true" aria-describedby="hint" aria-controls="suggestions" aria-autocomplete="list" aria-haspopup="listbox" placeholder="Paste a list or start typing…&#10;2 cups all-purpose flour&#10;1 cup whole milk&#10;2 large eggs"></textarea>
+        <div id="line-meter" aria-hidden="true"></div>
+        <div id="suggestions" aria-label="Ingredient suggestions" role="listbox" hidden></div>
       </div>
-      <div id="suggestions" aria-label="Ingredient suggestions" role="group" hidden></div>
       <small id="hint" role="status" hidden></small>
       <div class="row under">
         <div><span id="count">0 ingredients</span> · <button type="button" id="sample">Try a sample</button></div>

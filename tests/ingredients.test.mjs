@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {corrections, formatPaste, pantry, suggest} from "../static/ingredients.js";
+import {completionParts, corrections, formatPaste, pantry, suggest, thumbnailPosition} from "../static/ingredients.js";
+
+test("olive oil comes first and bold text shows the suggested additions", () => {
+  const line = "2 tbsp olive oi";
+  const options = suggest(line, line.length, pantry);
+  assert.equal(options[0].name, "olive oil");
+  assert.equal(options[0].start, 7);
+  assert.ok(options.some(item => item.name === "extra virgin olive oil"));
+  assert.deepEqual(completionParts("olive oil", "Olive oi"), ["", "olive oi", "l"]);
+  assert.deepEqual(completionParts("pure olive oil", "olive oi"), ["pure ", "olive oi", "l"]);
+  assert.deepEqual(completionParts("all-purpose flour", "all p"), ["", "all-p", "urpose flour"]);
+  assert.deepEqual(completionParts("flour", "floru"), ["flour", "", ""]);
+});
+
+test("pantry thumbnails use a local tile or fall back to a search icon", () => {
+  assert.equal(thumbnailPosition("olive oil"), "0% 1.8%");
+  assert.equal(thumbnailPosition("extra virgin olive oil"), thumbnailPosition("olive oil"));
+  assert.equal(thumbnailPosition("soy sauce"), "100% 100%");
+  assert.equal(thumbnailPosition("unknown"), null);
+});
 
 test("paste lists without breaking preparation notes", () => {
   assert.equal(formatPaste("• 2 eggs\r\n\r\n ▢ 1 cup flour"), "2 eggs\n1 cup flour");
