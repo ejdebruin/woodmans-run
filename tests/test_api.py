@@ -1,0 +1,87 @@
+import json
+
+import pytest
+
+import app
+from woodmans import LookupProblem
+
+
+@pytest.fixture()
+def server(tmp_path):
+    return app.create_app(str(tmp_path))
+
+
+def events(response):
+    assert response.status_code == 200
+    return [json.loads(line) for line in response.data.splitlines()]
+
+
+def test_build(server, monkeypatch):
+    def fake(zipcode, queries):
+        assert (zipcode, queries) == ("53704", ["garlic", "sugar", "oil"])
+        yield {"store": "16 - Madison"}
+        yield {"query": "garlic", "choices": [{"name": "Garlic", "department": "Produce"}]}
+        yield {"query": "sugar", "choices": [{"name": "Baking soda"}]}
+        yield {"query": "oil", "problem": "Search unavailable"}
+
+    monkeypatch.setattr(app, "lookup", fake)
+    client = server.test_client()
+    results = events(client.post("/api/build", json={
+        "zip": "53704", "recipe": "2 garlic cloves\n1 cup sugar\noil"}))
+    assert len(results[0]["items"]) == 3
+    assert results[2]["matched"]
+    assert not results[3]["matched"]
+    assert "problem" in results[4]
+    assert results[-1]["done"]
+
+
+def test_account_sync_and_isolation(server, monkeypatch):
+    first = server.test_client()
+    second = server.test_client()
+    credentials = dict(user="cook", password="local-test", zip="53704")
+    assert first.post("/api/account/signup", json=credentials).status_code == 200
+    assert first.post("/api/account/signup", json=credentials).status_code == 409
+    doc = {"id": "a" * 24, "items": [{"raw": "sugar"}], "store": "Test", "zip": "53711"}
+    url = "/api/lists/" + doc["id"]
+    save = dict(user="cook", list=doc, rememberZip=True)
+    assert first.post(url, json=save).status_code == 200
+    assert second.get("/api/profile").json == {"user": None}
+    assert second.post(url, json=save).status_code == 401
+    assert second.post("/api/account/login", json=dict(credentials, password="incorrect")).status_code == 401
+    assert second.post("/api/account/login", json=credentials).json == {
+        "user": "cook", "lists": [doc], "zip": "53711"}
+
+    def unavailable(zipcode, queries):
+        assert zipcode == "53711"
+        raise LookupProblem("Try another ZIP.")
+
+    monkeypatch.setattr(app, "lookup", unavailable)
+    result = events(second.post("/api/build", json={"recipe": "sugar"}))
+    assert result[-1]["error"] == "Try another ZIP."
+    assert second.post("/api/account/logout", json={}).json == {"user": None}
+    second.post("/api/account/signup", json=dict(credentials, user="another"))
+    assert second.post(url, json=save).status_code == 401
+    assert second.get("/api/profile").json["lists"] == []
+    first.post(url, json={"user": "cook", "list": None})
+    assert first.get("/api/profile").json["lists"] == []
+
+
+def test_request_guards(server):
+    client = server.test_client()
+    assert client.post("/api/build", json={"recipe": "rice", "zip": "123"}).status_code == 400
+    assert client.post("/api/build", json={"recipe": "", "zip": "53704"}).status_code == 400
+    assert client.post("/api/build", data="not json").status_code == 403
+    assert client.post("/api/build", json={}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+
+
+def test_portable_list(server):
+    client = server.test_client()
+    row = dict(raw="<script>never</script>", product="Flour", place="Shelf C01",
+               checked=True, image="https://example.org/foreign.png")
+    response = client.post("/api/export", json=dict(title="Bread", store="Test", rows=[row]))
+    assert response.status_code == 200
+    assert "attachment" in response.headers["Content-Disposition"]
+    assert b"Shelf C01" in response.data
+    assert b"checked" in response.data
+    assert b"<script>" not in response.data and b"example.org" not in response.data
+    assert client.post("/api/export", json={"rows": [{}]}).status_code == 400
