@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {completionParts, corrections, formatPaste, pantry, suggest, thumbnailPosition} from "../static/ingredients.js";
+import {completionParts, corrections, formatPaste, ingredientRows, pantry, suggest, thumbnailPosition} from "../static/ingredients.js";
+
+test("delete one ingredient by position, including duplicates and wrapped lines", () => {
+  function remove(text, index) {
+    const {start, end} = ingredientRows(text)[index];
+    return text.slice(0, start) + text.slice(end);
+  }
+  const long = "3 tbsp unsalted butter, melted and cooled to room temperature";
+  const text = `milk\n\n${long}\nmilk\neggs`;
+  assert.equal(remove(text, 0), `\n${long}\nmilk\neggs`);
+  assert.equal(remove(text, 2), "milk\n\nmilk\neggs");
+  assert.equal(remove(text, 3), `milk\n\n${long}\neggs`);
+  assert.equal(remove(text, 4), `milk\n\n${long}\nmilk`);
+  assert.equal(remove("eggs", 0), "");
+});
 
 test("olive oil comes first and bold text shows the suggested additions", () => {
   const line = "2 tbsp olive oi";

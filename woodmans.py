@@ -104,7 +104,7 @@ def search(page, query, branch):
             and not re.search(r"\bout of stock\b", card["text"], re.I)]
 
 
-def lookup(zipcode, queries):
+def lookup(zipcode, queries, *, cached_store=None, cached_queries=()):
     """Yield verified store and product events in order, using an isolated session."""
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -113,6 +113,9 @@ def lookup(zipcode, queries):
             page.set_default_timeout(15000)
             branch = choose_store(page, zipcode)
             yield {"store": branch}
+            # A ZIP can resolve to a different branch since the original build.
+            if cached_store and branch != cached_store:
+                queries = [*queries, *cached_queries]
             failures = 0
             for query in dict.fromkeys(queries):
                 try:

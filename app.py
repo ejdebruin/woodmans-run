@@ -286,7 +286,8 @@ def create_app(instance=None, *, access_config=None, auth_mode=None, auto_create
             item["url"] = search_url(item["query"])
             if need := purchase_need(item):
                 item["need"] = need
-        return Response(stream(app, zipcode, items), mimetype="application/x-ndjson",
+        return Response(stream(app, zipcode, items, request.json.get("reuse")),
+                        mimetype="application/x-ndjson",
                         headers={"X-Accel-Buffering": "no"})
 
     @app.post("/api/export")
@@ -316,16 +317,38 @@ def create_app(instance=None, *, access_config=None, auth_mode=None, auto_create
     return app
 
 
-def stream(app, zipcode, items):
+def cached_searches(reuse, zipcode, queries):
+    """Only skip searches that belong to this freshly parsed recipe."""
+    if not isinstance(reuse, dict) or reuse.get("zip") != zipcode:
+        return None, []
+    store, saved = reuse.get("store"), reuse.get("queries")
+    if (not isinstance(store, str) or not 0 < len(store) <= 300
+            or not isinstance(saved, list) or len(saved) > 40
+            or not all(isinstance(q, str) for q in saved)):
+        return None, []
+    return store, [query for query in queries if query in saved]
+
+
+def stream(app, zipcode, items, reuse=None):
     def line(data):
         return json.dumps(data) + "\n"
 
     yield line({"id": secrets.token_hex(12), "zip": zipcode, "items": items})
+    queries = list(dict.fromkeys(item["query"] for item in items))
+    store, cached = cached_searches(reuse, zipcode, queries)
+    pending = [query for query in queries if query not in cached]
+    if not pending:
+        # Reordering or removing items needs neither a browser nor a search slot.
+        yield line({"store": store})
+        yield line({"done": True})
+        return
     if not slots.acquire(blocking=False):
         yield line({"error": "Both searches are busy. Retry in a minute."})
         return
     try:
-        for event in lookup(zipcode, [item["query"] for item in items]):
+        results = (lookup(zipcode, pending, cached_store=store, cached_queries=cached)
+                   if cached else lookup(zipcode, pending))
+        for event in results:
             if "choices" in event:
                 event["choices"], event["matched"] = rank(event["query"], event["choices"])
             yield line(event)

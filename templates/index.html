@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#fffaf0">
   <title>Woodman’s Run · Recipe shopping lists</title>
   <link rel="icon" href="/static/cart.svg">
-  <link rel="stylesheet" href="/static/style.css?v=6">
-  {% if not google_required %}<script type="module" src="/static/app.js?v=4"></script>{% endif %}
+  <link rel="stylesheet" href="/static/style.css?v=8">
+  {% if not google_required %}<script type="module" src="/static/app.js?v=6"></script>{% endif %}
 </head>
 <body>
 {% if google_required %}
@@ -55,6 +55,7 @@
       </div>
       <div class="paper">
         <textarea id="recipe" maxlength="8500" required spellcheck="true" aria-describedby="hint" aria-controls="suggestions" aria-autocomplete="list" aria-haspopup="listbox" placeholder="Paste a list or start typing…&#10;2 cups all-purpose flour&#10;1 cup whole milk&#10;2 large eggs"></textarea>
+        <div class="paper-actions"><div id="ingredient-rows"></div></div>
         <div id="line-meter" aria-hidden="true"></div>
         <div id="suggestions" aria-label="Ingredient suggestions" role="listbox" hidden></div>
       </div>
@@ -63,6 +64,9 @@
         <div><span id="count">0 ingredients</span> · <button type="button" id="sample">Try a sample</button></div>
         <button type="button" id="clear" disabled>Clear</button>
       </div>
+      <label id="refresh-option" hidden>
+        <input type="checkbox" id="refresh-all"> Refresh all products and prices
+      </label>
       <div class="details">
         <label class="zip">Store ZIP code
           <span><svg><use href="#pin"/></svg><input id="zip" name="zip" required autocomplete="postal-code" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="ZIP code" title="Enter a five-digit ZIP code"></span>

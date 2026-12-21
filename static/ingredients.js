@@ -17,6 +17,17 @@ export const pantry = [
   "strawberries", "blueberries", "green onions", "black beans", "corn", "water"
 ];
 
+// Keep blank rows for layout. Each deletion includes one adjacent newline.
+export function ingredientRows(text) {
+  let offset = 0;
+  return text.split("\n").map(line => {
+    const end = offset + line.length;
+    const start = end === text.length ? Math.max(0, offset - 1) : offset;
+    offset = end + 1;
+    return {line, start, end: Math.min(offset, text.length)};
+  });
+}
+
 export function formatPaste(text) {
   // Keep in step with clean_lines in ingredients.py for non-browser clients.
   const controls = /^(?:(?:\d+[x×]\s*)+|us customary|metric|cook mode|scale)$/i;
