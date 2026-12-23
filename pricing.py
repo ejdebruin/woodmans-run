@@ -1,8 +1,7 @@
 """Read ShopWoodman's price labels and describe quantities in comparable units."""
-from fractions import Fraction
 import re
 
-from measurements import NUMBER, UNIT, UNITS, measurement, quantity
+from measurements import GRAMS_PER_LB, ML_PER_TSP, NUMBER, UNIT, UNITS, measurements, quantity
 
 
 # The visual price on the same card can lose the decimal point ("$199").
@@ -10,30 +9,37 @@ from measurements import NUMBER, UNIT, UNITS, measurement, quantity
 PRICE = re.compile(
     r"(current|original) price:\s*\$(\d{1,5})\.(\d\d)"
     r"(?:\s+(each|per package|per pound|/lb))?(\s*\(estimated\))?", re.I)
-SIZE = re.compile(rf"({NUMBER})\s*({UNIT}|ct|count|gal)", re.I)
+SIZE = re.compile(rf"({NUMBER})\s*({UNIT}|ct\.?|count)", re.I)
 
 
 def normalized(unit, amount):
     if unit.family == "weight":
         return "lb", amount * unit.scale / 16
     if unit.family == "metric weight":
-        return "lb", amount * unit.scale / Fraction("453.59237")
+        return "lb", amount * unit.scale / GRAMS_PER_LB
+    if unit.family == "metric volume":
+        return "volume", amount * unit.scale / ML_PER_TSP
     return unit.family, amount * unit.scale
 
 
 def purchase_need(item):
-    measured = measurement(item)
+    measured = measurements(item)
     if not measured:
         return None
-    _, unit, amount = measured
-    family, value = normalized(unit, amount)
-    if family in ("lb", "volume", "metric volume", "count", "package") and 0 < value <= 1000000:
-        return {"unit": family, "amount": float(value)}
-    return None
+    needs = []
+    for unit, amount in measured[1].values():
+        family, value = normalized(unit, amount)
+        if family in ("lb", "volume", "count", "package") and 0 < value <= 1000000:
+            needs.append({"unit": family, "amount": float(value)})
+    if not needs:
+        return None
+    if len(needs) > 1:
+        needs[0]["alternatives"] = needs[1:]
+    return needs[0]
 
 
 def package_size(size):
-    match = SIZE.fullmatch(size.lower())
+    match = SIZE.fullmatch(" ".join(size.lower().split()))
     if not match:
         return None
     try:
@@ -44,7 +50,7 @@ def package_size(size):
     if unit in ("ct", "count"):
         family, value = "count", amount
     else:
-        family, value = normalized(UNITS["gallon" if unit == "gal" else unit], amount)
+        family, value = normalized(UNITS[unit], amount)
     if 0 < value <= 1000000:
         return {"unit": family, "amount": float(value)}
     return None
@@ -67,7 +73,7 @@ def card_price(lines, size):
         original, old_basis, _ = prices["original"]
         if original > cents and old_basis == basis:
             price["originalCents"] = original
-    if unit == "package" and (pack := package_size(size)):
+    if unit != "lb" and (pack := package_size(size)):
         price["pack"] = pack
     if unit == "each" and any(s.lower() == "sold individually" for s in lines):
         price["individual"] = True

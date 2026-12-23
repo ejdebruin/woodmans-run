@@ -3,28 +3,53 @@ const currency = new Intl.NumberFormat("en-US", {style: "currency", currency: "U
 export const money = cents => currency.format(cents / 100);
 export const selected = item => item.choices?.[item.index];
 
-function purchase(item, price) {
-  if (Number.isInteger(item.buyMilli) && item.buyMilli > 0 && item.buyMilli <= 999000 &&
-      (price.unit === "lb" || item.buyMilli % 1000 === 0)) return item.buyMilli;
-  const need = item.need;
-  const known = Number.isFinite(need?.amount) && need.amount > 0;
-  if (price.unit === "lb") {
-    if (!known || need.unit !== "lb") return null;
-    return Math.max(1, Math.round(need.amount * 1000));
+// Old snapshots stored metric volumes as ml and missed abbreviated quarts/pints.
+function comparable(measure) {
+  if (!Number.isFinite(measure?.amount) || measure.amount <= 0) return null;
+  return measure.unit === "metric volume" ? {unit:"volume", amount:measure.amount / 4.92892159375} : measure;
+}
+
+function packageSize(product) {
+  const pack = comparable(product.price?.pack ?? product.pack);
+  if (pack) return pack;
+  const old = product.size?.match(/^(\d+(?:\.\d+)?)\s*(qt|pt)s?\.?$/i);
+  if (old && +old[1] > 0) return {unit:"volume", amount:+old[1] * (old[2].toLowerCase() === "qt" ? 192 : 96)};
+}
+
+function purchase(item, product) {
+  const price = product.price;
+  if (product === selected(item) && Number.isInteger(item.buyMilli) && item.buyMilli > 0 && item.buyMilli <= 999000 &&
+      (price?.unit === "lb" || item.buyMilli % 1000 === 0)) return item.buyMilli;
+  const alternatives = Array.isArray(item.need?.alternatives) ? item.need.alternatives : [];
+  const needs = [item.need, ...alternatives].map(comparable);
+  const amount = unit => needs.find(need => need?.unit === unit)?.amount;
+  if (price?.unit === "lb") {
+    const pounds = amount("lb");
+    return pounds ? Math.max(1, Math.round(pounds * 1000)) : null;
   }
-  let units = 1;
-  if (known && price.pack?.unit === need.unit && Number.isFinite(price.pack?.amount) && price.pack.amount > 0) {
-    units = Math.ceil(need.amount / price.pack.amount);
-  } else if (known && (need.unit === "package" || (price.individual && need.unit === "count"))) {
-    units = Math.ceil(need.amount);
+  const pack = packageSize(product);
+  let units = amount("package") || (price?.individual && amount("count")) || 1;
+  if (pack && amount(pack.unit)) {
+    units = amount(pack.unit) / pack.amount;
   }
+  // Avoid charging for a spare package due to floating-point conversion noise.
+  units = Math.ceil(units - units * Number.EPSILON);
   return units <= 999 ? units * 1000 : null;
+}
+
+export function productDetail(item, product, cost) {
+  const milli = cost ? cost.milli : purchase(item, product);
+  if (product.price?.unit !== "lb" && milli > 1000) {
+    const packs = product.size ? milli / 1000 + " × " + product.size : milli / 1000;
+    return "Buy " + packs + (cost ? " · " + cost.rate + " each" : "");
+  }
+  return [product.size, cost?.detail].filter(Boolean).join(" · ");
 }
 
 export function quote(item, product = selected(item)) {
   const price = product?.price;
   if (!Number.isInteger(price?.cents) || price.cents < 0 || price.cents > 9999999) return null;
-  const milli = purchase(product === selected(item) ? item : {need:item.need}, price);
+  const milli = purchase(item, product);
   const weight = price.unit === "lb";
   const rate = money(price.cents) + (weight ? "/lb" : "");
   const line = cents => Math.round(cents * milli / 1000);
@@ -34,7 +59,6 @@ export function quote(item, product = selected(item)) {
   let detail = "";
   if (milli === null) detail = weight ? "Enter weight in Change" : "Set quantity in Change";
   else if (weight) detail = milli / 1000 + " lb × " + rate;
-  else if (milli !== 1000) detail = milli / 1000 + " × " + rate;
   return {cents, milli, original, weight, rate, detail,
     label: (price.estimated ? "≈ " : "") + (cents === null ? rate : money(cents))};
 }

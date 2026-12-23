@@ -1,0 +1,14 @@
+- Neutral oil for greasing the pan
+- 57g blanched hazelnuts (½ cup)
+- 300g heavy cream, chilled (1¼ cups)
+- 2 teaspoons vanilla extract
+- 270g all-purpose flour (2 cups)
+- 2 teaspoons baking powder
+- 1 teaspoon Diamond Crystal kosher salt or ½ teaspoon Morton kosher salt
+- ¾ teaspoon ground cinnamon
+- 350g eggs, room temperature (7 large eggs)
+- 200g sugar (1 cup)
+- 480g whole milk (2 cups)
+- 298g sweetened condensed milk (1 cup)
+- 960g heavy cream, chilled and divided (4 cups)
+- Ground cinnamon, for sprinkling

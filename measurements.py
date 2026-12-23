@@ -24,13 +24,13 @@ def register(family, scale, singular, plural, *aliases):
 
 register("volume", 1, "tsp", "tsp", "teaspoon", "teaspoons", "tsps")
 register("volume", 3, "tbsp", "tbsp", "tablespoon", "tablespoons", "tbs", "tbsps", "tbl", "tbls", "tblsp", "tblsps")
-register("volume", 6, "fl oz", "fl oz", "fl. oz", "fluid ounce", "fluid ounces")
+register("volume", 6, "fl oz", "fl oz", "fl. oz", "floz", "fluid ounce", "fluid ounces")
 register("volume", 48, "cup", "cups", "c")
-register("volume", 96, "pint", "pints")
-register("volume", 192, "quart", "quarts")
-register("volume", 768, "gallon", "gallons")
-register("metric volume", 1, "ml", "ml", "milliliter", "milliliters")
-register("metric volume", 1000, "l", "l", "liter", "liters")
+register("volume", 96, "pint", "pints", "pt", "pts")
+register("volume", 192, "quart", "quarts", "qt", "qts")
+register("volume", 768, "gallon", "gallons", "gal")
+register("metric volume", 1, "ml", "ml", "milliliter", "milliliters", "millilitre", "millilitres")
+register("metric volume", 1000, "l", "l", "liter", "liters", "litre", "litres")
 register("weight", 1, "oz", "oz", "ounce", "ounces")
 register("weight", 16, "lb", "lb", "lbs", "pound", "pounds")
 register("metric weight", 1, "g", "g", "gram", "grams")
@@ -41,6 +41,8 @@ for noun in ("pinch", "dash", "box", "bunch"):
     register(noun, 1, noun, noun + "es")
 register("package", 1, "package", "packages", "pkg")
 COUNT = Unit("count", 1, "", "")
+GRAMS_PER_LB = Fraction("453.59237")
+ML_PER_TSP = Fraction("4.92892159375")
 
 FRACTIONS = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞"
 NOTE = re.compile(r"\((?:[^()]|\([^()]*\))*\)")
@@ -92,8 +94,55 @@ def uncertain_amount(raw):
     return False
 
 
-def measurement(item):
+def dimension(unit):
+    return unit.family.removeprefix("metric ")
+
+
+def in_metric(unit, amount):
+    """Use exact US customary conversions within a dimension."""
+    value = amount * unit.scale
+    if unit.family == "weight":
+        return value * GRAMS_PER_LB / 16
+    if unit.family == "volume":
+        return value * ML_PER_TSP
+    return value
+
+
+def equivalent(note, name):
+    """Accept only a complete equivalent measure, never a mixing instruction."""
+    match = PREFIX.fullmatch(note)
+    if match and match["unit"] and not match["second"] and not match["about"]:
+        unit = UNITS[match["unit"].rstrip(".")]
+        if dimension(unit) not in ("weight", "volume"):
+            return None
+        number = match["amount"]
+    else:
+        # "350g eggs (7 large eggs)" supplies a count for an egg carton.
+        match = re.fullmatch(r"(\d+)\s+(?:(?:small|medium|large|extra large)\s+)?(.+)", note)
+        if not match or PLURALS.get(match[2], match[2]) != PLURALS.get(name, name):
+            return None
+        number, unit = match[1], COUNT
+    if not re.fullmatch(NUMBER, number):
+        return None
+    try:
+        amount = quantity(number)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return (unit, amount) if amount > 0 else None
+
+
+def measurements(item):
+    """Return one amount per dimension. Alternatives describe the same food."""
     raw = " ".join(item["raw"].lower().split())
+    alternate = None
+    prefix = PREFIX.match(raw)
+    primary = UNITS.get(prefix["unit"].rstrip(".")) if prefix and prefix["unit"] else None
+    if primary and dimension(primary) in ("weight", "volume"):
+        for note in NOTE.finditer(raw):
+            alternate = equivalent(note[0][1:-1].strip(), item["query"])
+            if alternate:
+                raw = raw[:note.start()] + " " + raw[note.end():]
+                break
     if uncertain_amount(raw):
         return None
     raw = NOTE.sub(" ", raw).strip()
@@ -117,38 +166,78 @@ def measurement(item):
     if unit == COUNT:
         size = re.match(r"(small|medium|large)\s+", rest)
         name = (size[0] if size else "") + PLURALS.get(name, name)
-    return name, unit, amount
+    amounts = {dimension(unit): (unit, amount)}
+    if alternate:
+        amounts.setdefault(dimension(alternate[0]), alternate)
+    return name, amounts
+
+
+def combined_amount(entries):
+    units = sorted({unit for unit, _ in entries}, key=lambda u: -u.scale)
+    if len({unit.family for unit in units}) > 1:
+        total = sum(in_metric(unit, amount) for unit, amount in entries)
+        for unit in units:
+            value = total / in_metric(unit, 1)
+            if value.denominator <= 8:
+                label = unit.singular if value <= 1 else unit.plural
+                return f"{format_amount(value)} {label}"
+        unit = UNITS["g" if dimension(units[0]) == "weight" else "ml"]
+        # Mixed systems can give long decimals. Keep the editor readable.
+        return f"{float(total):.3f}".rstrip("0").rstrip(".") + " " + unit.singular
+    total = sum(amount * unit.scale for unit, amount in entries)
+    # Prefer the largest recipe unit that gives a familiar kitchen fraction.
+    unit = next((u for u in units if (total / u.scale).denominator <= 8), units[-1])
+    if unit == UNITS["tbsp"] and (total / unit.scale).denominator % 3 == 0:
+        unit = UNITS["tsp"]
+    value = total / unit.scale
+    label = unit.singular if value <= 1 else unit.plural
+    return (format_amount(value) + " " + label).strip()
 
 
 def combine_items(items):
     """Keep first occurrence order and preserve original lines for review."""
-    groups = {}
+    groups = []
     result = []
     for item in items:
-        measured = measurement(item)
+        measured = measurements(item)
         if measured is None:
             result.append(item)
             continue
-        name, unit, amount = measured
-        key = (name, unit.family)
-        if key not in groups:
-            groups[key] = (len(result), [])
+        name, amounts = measured
+        # Only add a measure if every line in the group supplies it.
+        for other, _, shared, entries in groups:
+            if name == other and shared.intersection(amounts):
+                shared.intersection_update(amounts)
+                entries.append((item, amounts))
+                break
+        else:
+            groups.append((name, len(result), set(amounts), [(item, amounts)]))
             result.append(item)
-        groups[key][1].append((item, unit, amount))
 
-    for (name, _), (index, entries) in groups.items():
+    for name, index, shared, entries in groups:
         if len(entries) == 1:
             continue
-        total = sum(amount * unit.scale for _, unit, amount in entries)
-        # Prefer the largest recipe unit that gives a familiar kitchen fraction.
-        units = sorted({unit for _, unit, _ in entries}, key=lambda u: -u.scale)
-        unit = next((u for u in units if (total / u.scale).denominator <= 8), units[-1])
-        # "5 tsp" is easier to measure than "1 2/3 tbsp".
-        if unit == UNITS["tbsp"] and (total / unit.scale).denominator % 3 == 0:
-            unit = UNITS["tsp"]
-        value = total / unit.scale
-        label = unit.singular if value <= 1 else unit.plural
-        combined = " ".join(filter(None, (format_amount(value), label, name)))
+        amounts = [combined_amount([measures[key] for _, measures in entries])
+                   for key in entries[0][1] if key in shared]
+        combined = f"{amounts[0]} {name}"
+        if len(amounts) == 2:
+            suffix = " " + name if "count" in shared else ""
+            combined += f" ({amounts[1]}{suffix})"
         result[index] = {"raw": combined, "query": result[index]["query"],
-                         "sources": [item["raw"] for item, _, _ in entries]}
-    return result
+                         "sources": [item["raw"] for item, _ in entries]}
+    # An unmeasured garnish is a reminder to use the same ingredient.
+    # Only attach it when there is exactly one measured row it could mean.
+    garnishes = []
+    for item in result:
+        note = re.search(r"\bfor (sprinkling|dusting)$", item["raw"], re.I)
+        if not note or PREFIX.match(item["raw"]):
+            continue
+        matches = [result[index] for _, index, _, _ in groups if result[index]["query"] == item["query"]]
+        if len(matches) == 1:
+            target = matches[0]
+            target.setdefault("sources", [target["raw"]]).append(item["raw"])
+            target["raw"] += f" (extra for {note[1].lower()})"
+            if "label" in target:
+                target["label"] += f" (extra for {note[1].lower()})"
+            garnishes.append(item)
+    return [item for item in result if item not in garnishes]
