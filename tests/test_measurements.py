@@ -1,6 +1,7 @@
 import pytest
 
-from ingredients import parse_recipe
+from ingredients import cleaned_line, parse_recipe
+from pricing import package_size, purchase_need
 
 
 PANCAKES = """Ingredients
@@ -71,3 +72,49 @@ def test_compatible_amounts(recipe, expected):
 ])
 def test_avoid_unreliable_totals(recipe):
     assert parse_recipe(recipe) == parse_recipe(recipe, merge=False)
+
+
+@pytest.mark.parametrize("recipe, expected", [
+    ("300g heavy cream (1¼ cups)\n4 cups heavy whipping cream", "5 1/4 cups heavy whipping cream"),
+    ("1 cup milk\n250 ml milk", "486.588 ml milk"),
+    ("1 qt milk\n946.352946 ml milk", "2 quarts milk"),
+    ("1 lb beef\n500 g beef", "953.592 g beef"),
+    ("1 pt milk\n2 cups milk", "2 pints milk"),
+    ("1 qt milk\n1 pint milk", "1 1/2 quarts milk"),
+])
+def test_merge_uses_only_shared_dimensions(recipe, expected):
+    item, = parse_recipe(recipe)
+    assert item["raw"] == expected
+    assert item["sources"] == recipe.splitlines()
+
+
+def test_equivalent_amount_is_not_an_extra_ingredient_or_package_size():
+    assert purchase_need(parse_recipe("1 (14 oz) can tomatoes")[0]) is None
+    assert purchase_need(parse_recipe("350g eggs (7 large eggs)")[0])["alternatives"] == [
+        {"unit": "count", "amount": 7}]
+    assert "alternatives" not in purchase_need(parse_recipe("300g heavy cream")[0])
+    assert purchase_need(parse_recipe("1 cup milk (240 ml)")[0]) == {"unit": "volume", "amount": 48}
+    assert purchase_need(parse_recipe("1 tbsp starch (mixed with 1 tbsp water)")[0]) == {
+        "unit": "volume", "amount": 3}
+
+
+def test_unmeasured_sprinkling_is_a_note_not_an_extra_purchase():
+    recipe = "¾ teaspoon ground cinnamon\nGround cinnamon, for sprinkling"
+    item, = parse_recipe(recipe)
+    assert cleaned_line(item) == "¾ teaspoon ground cinnamon (extra for sprinkling)"
+    assert purchase_need(item) == {"unit":"volume", "amount":0.75}
+    assert item["sources"] == recipe.splitlines()
+    assert len(parse_recipe(recipe, merge=False)) == 2
+    assert len(parse_recipe("1 tsp sugar\n2 tsp sugar, for sprinkling")) == 1
+
+
+@pytest.mark.parametrize("size, unit, amount", [
+    ("1 qt", "volume", 192), ("1 pt.", "volume", 96), ("1 gal", "volume", 768),
+    ("16 fl oz", "volume", 96), ("1 litre", "volume", 1000 / 4.92892159375),
+    ("500mL", "volume", 500 / 4.92892159375), ("1 kg", "lb", 1000 / 453.59237),
+    ("14 oz", "lb", 14 / 16), ("18 ct", "count", 18),
+])
+def test_store_size_conversions(size, unit, amount):
+    pack = package_size(size)
+    assert pack["unit"] == unit
+    assert pack["amount"] == pytest.approx(amount)

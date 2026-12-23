@@ -11,7 +11,7 @@ def test_card():
     card = product({"name": "Bread Flour", "image": photo,
                     "text": "Sale\n$199\nBread Flour\n5 lb\nAisle 13 - Shelf B19\nAdd"})
     assert card == dict(name="Bread Flour", size="5 lb", aisle="13", shelf="B19",
-                        image=photo, department="")
+                  image=photo, department="", pack={"unit":"lb", "amount":5})
 
 
 def test_sale_price_uses_current_label_and_preserves_original():

@@ -1,7 +1,7 @@
 """Conservative, line-oriented parsing. Always keep the original for shopping."""
 import re
 
-from measurements import NOTE, PREFIX, UNITS, combine_items, quantity, uncertain_amount
+from measurements import NOTE, PREFIX, UNITS, combine_items, measurements, quantity, uncertain_amount
 
 PREP = re.compile(r"^(?:(?:finely|coarsely|roughly|thinly|freshly|chopped|grated|peeled|"
                   r"sliced|softened|melted|divided|large|small|medium|ripe|packed|sifted)\s+)+", re.I)
@@ -161,6 +161,10 @@ def cleaned_line(item):
     """Make a shopping line that the editor can feed back to the same parser."""
     raw, name = item["raw"], item["query"]
     if uncertain_amount(raw):
+        # Keep both measures in an editable preview. Leave optional and
+        # otherwise ambiguous lines exactly as the shopper pasted them.
+        return item.get("label", raw) if measurements(item) else raw
+    if re.search(r"\(extra for (sprinkling|dusting)\)$", raw):
         return raw
     match = PREFIX.match(raw)
     if not match or re.match(r"^\d+(?:\.\d+)?%", raw):

@@ -1,5 +1,5 @@
 import {completionParts, corrections, formatPaste, ingredientRows, pantry, suggest, thumbnailPosition} from "./ingredients.js?v=3";
-import {estimate, quote, selected} from "./pricing.js";
+import {estimate, productDetail, quote, selected} from "./pricing.js?v=2";
 import {listCache} from "./list-cache.js";
 
 const $ = selector => document.querySelector(selector);
@@ -869,7 +869,7 @@ function choose(item) {
     const cost = profile.showPrices !== false && quote(item, product);
     const copy = node("span", "", "copy");
     copy.append(pricedName(product.name, cost));
-    copy.append(node("small", [product.size, cost?.cents != null && cost.detail, locationOf(product)].filter(Boolean).join(" · ")));
+    copy.append(node("small", [productDetail(item, product, cost), locationOf(product)].filter(Boolean).join(" · ")));
     option.append(copy);
     content.append(option);
   }
@@ -950,7 +950,7 @@ function render() {
     const copy = node("div", "", "copy");
     const cost = profile.showPrices !== false && quote(item, product);
     copy.append(pricedName(item.label || item.raw, cost));
-    if (product) copy.append(node("small", [product.name, product.size, cost?.detail].filter(Boolean).join(" · ")));
+    if (product) copy.append(node("small", [product.name, productDetail(item, product, cost)].filter(Boolean).join(" · ")));
     const status = item.problem || (item.choices?.length ? "Review matches" :
       item.choices ? "No matches" : searching ? "Searching…" : "Not searched");
     row.append(copy, node("span", product ? locationOf(product) : status, product ? "place" : "place review"));
@@ -987,7 +987,7 @@ $("#download").onclick = async event => {
         raw: item.label || item.raw, checked: item.checked, image: p?.image || "",
         place: p ? locationOf(p) : "Unmatched",
         price: cost?.label || "",
-        product: p ? [p.name, p.size, cost?.cents != null && cost.detail].filter(Boolean).join(" · ") : ""
+        product: p ? [p.name, productDetail(item, p, cost)].filter(Boolean).join(" · ") : ""
       };
     });
     const totals = profile.showPrices !== false ? estimate(trip.items) : undefined;

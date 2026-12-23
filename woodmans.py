@@ -3,7 +3,7 @@ import re
 from urllib.parse import urlencode, urlparse
 
 from playwright.sync_api import Error, TimeoutError, sync_playwright
-from pricing import card_price
+from pricing import card_price, package_size
 
 STORE = "https://shopwoodmans.com/store/woodmans-food-markets/"
 IN_STORE = re.compile(r"^In-Store\b", re.I)
@@ -50,6 +50,8 @@ def product(card):
                   department=department)
     if price := card_price(lines, size):
         result["price"] = price
+    elif pack := package_size(size):
+        result["pack"] = pack
     return result
 
 

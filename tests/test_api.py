@@ -71,6 +71,28 @@ def test_water_only_cleanup_does_not_start_a_search(server, monkeypatch):
     assert client.post("/api/build", json=body).status_code == 400
 
 
+def test_cream_cake_cleanup_and_cached_rebuild(server, monkeypatch):
+    recipe = (Path(__file__).parent / "fixtures/cream-cake.md").read_text(encoding="utf-8")
+    client = server.test_client()
+    preview = client.post("/api/cleanup", json={"recipe": recipe}).json["lines"]
+    assert len(preview) == 12
+    assert preview[2] == "1260 g heavy whipping cream (5 1/4 cups)"
+    queries = [item["query"] for item in app.parse_recipe(recipe, merge=False)]
+    reuse = dict(zip="53704", store="Madison", queries=queries)
+    monkeypatch.setattr(app, "slots", None)
+    for text in (recipe, "\n".join(preview)):
+        response = events(client.post("/api/build", json=dict(
+            recipe=text, cleanup=True, zip="53704", reuse=reuse)))
+        items = response[0]["items"]
+        assert [item["label"] for item in items] == preview
+        cream = items[2]
+        if text == recipe:
+            assert len(cream["sources"]) == 2
+        assert cream["need"]["amount"] == pytest.approx(1260 / 453.59237)
+        assert cream["need"]["alternatives"] == [{"unit":"volume", "amount":252}]
+        assert response[-1]["done"]
+
+
 def test_rebuild_uses_no_search_slot_for_cached_queries(server, monkeypatch):
     monkeypatch.setattr(app, "slots", None)
     client = server.test_client()

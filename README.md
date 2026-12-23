@@ -35,7 +35,9 @@ New lists combine matching amounts by default. For example, 2 cups flour for the
 
 Select your account name → **Settings** → **Merge repeated ingredients** to turn this on or off. The switch saves automatically across devices. Guest lists use the default. Saved lists stay unchanged. To apply your current setting to an old list, open it and select **Edit ingredients** and then **Build shopping list**.
 
-The app adds fractions and decimals exactly and converts compatible measurements within US volume, US weight, metric volume, or metric weight. Different ingredients, ranges, missing amounts, and incompatible measures such as cups and grams stay separate.
+The app combines US and metric weights or volumes, including fractions and decimals. It uses equivalents written in the recipe when a product is sold in different units. For example, 300 g heavy cream (1¼ cups) and 960 g heavy cream (4 cups) become **1260 g heavy whipping cream (5¼ cups)**. A one-quart carton holds four cups, so the list recommends two cartons. The app never assumes a fixed weight for a cup of food.
+
+Different ingredients, ranges and incompatible measures stay separate. A matching unmeasured line marked “for sprinkling” or “for dusting” is saved as a note on the measured ingredient when there is only one match. It adds no extra quantity.
 
 ### Entering ingredients
 
@@ -67,7 +69,7 @@ Each new search saves the displayed price with each product option, including al
 
 **Estimated total** includes the selected products, while **Picked up** includes only checked items. These are estimates before taxes and fees. [Woodman’s online prices may differ from in-store prices](https://www.woodmans-food.com/frequently-asked-questions/).
 
-- When recipe and package units are comparable, the estimate rounds up to whole packages. Otherwise it assumes one package. Use **Change** to adjust quantities or enter pounds. Selecting a different product resets the quantity override.
+- When recipe and package units are comparable, the estimate rounds up to whole packages. An explicit count such as “350 g eggs (7 large eggs)” works with carton sizes. When the list shows **Buy 2 × 1 qt**, the line price covers both cartons. Otherwise the default is one package if the app cannot compare units. Use **Change** to adjust quantities or enter pounds. Selecting a different product recalculates quantities for its size and resets the manual override.
 - An ≈ marks a store estimate. Items without a price or a required weight are left out of the totals and counted below them.
 - Under your account’s **Settings**, turn off **Show prices** to hide prices and totals for yourself. Shared lists keep the same product prices and purchase quantities for everyone.
 
