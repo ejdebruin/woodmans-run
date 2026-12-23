@@ -51,7 +51,63 @@ def test_shopping_defaults(line, query, label):
     assert parse_recipe(line) == [{"raw": line, "query": query, "label": label}]
 
 
+def test_pasta_ingredient_cleanup_and_store_matches():
+    recipe = ("1½ lb skinless boneless chicken breast halves\n½ tsp dried oregano\n"
+              "¼ cup sun-dried tomatoes\n1 pinch red pepper flakes")
+    items = parse_recipe(recipe, cleanup=True)
+    assert [item["raw"] for item in items] == recipe.splitlines()
+    assert [item["query"] for item in items] == [
+        "boneless skinless chicken breast", "oregano leaves",
+        "sun dried tomatoes", "crushed red pepper flakes"]
+    preview = [cleaned_line(item) for item in items]
+    assert preview == [
+        "1½ lb boneless skinless chicken breast", "½ tsp oregano leaves",
+        "¼ cup sun dried tomatoes", "1 pinch crushed red pepper flakes"]
+    assert [cleaned_line(item) for item in parse_recipe("\n".join(preview))] == preview
+    for item, name in zip(items, [
+        "Boneless Skinless Chicken Breasts Family Pack", "Food Club Oregano Leaves",
+        "California Sun Dry Sundried Tomatoes in Oil", "Food Club Crushed Red Pepper",
+    ]):
+        assert rank(item["query"], [{"name": name}])[1]
+
+
+@pytest.mark.parametrize("line, expected", [
+    ("skinless, boneless chicken breast halves", "boneless skinless chicken breast"),
+    ("boneless skinless chicken breast halves", "boneless skinless chicken breast"),
+    ("boneless chicken breast halves", "boneless chicken breast"),
+    ("skinless boneless chicken thighs", "boneless skinless chicken thighs"),
+    ("sun‑dried tomatoes", "sun dried tomatoes"),
+    ("sundried tomatoes", "sun dried tomatoes"),
+    ("dried basil", "basil leaves"),
+    ("dried parsley", "parsley flakes"),
+    ("dried rosemary", "rosemary leaves"),
+    ("dried thyme", "thyme leaves"),
+    ("dried dill", "dill weed"),
+    ("red chilli flakes", "crushed red pepper flakes"),
+    ("fresh coriander", "cilantro"),
+    ("EVOO", "extra virgin olive oil"),
+    ("heavy cream", "heavy whipping cream"),
+    ("spring onions", "green onions"),
+    ("caster sugar", "superfine sugar"),
+])
+def test_grocery_aliases(line, expected):
+    item, = parse_recipe(line, cleanup=True)
+    assert item["query"] == cleaned_line(item) == expected
+
+
+def test_red_pepper_flakes_require_a_spice_match():
+    wrong = [{"name": name} for name in (
+        "Red Bell Pepper", "Ground Red Pepper", "Crushed Red Pepper Sauce")]
+    query = "crushed red pepper flakes"
+    assert not rank(query, wrong)[1]
+    jar = {"name": "McCormick Crushed Red Pepper"}
+    ranked, matched = rank(query, wrong + [jar])
+    assert matched and ranked[0] == jar
+
+
 @pytest.mark.parametrize("specific", [
+    "ground thyme", "fresh oregano", "ground coriander", "ground red pepper",
+    "red bell pepper", "chili powder", "bone-in chicken breast", "chicken breast strips",
     "olive oil", "toasted sesame oil", "canola oil", "avocado oil", "peanut oil",
     "butter flavored oil", "whole wheat flour", "gluten-free flour", "coconut sugar",
     "sugar substitute", "black peppercorns",
