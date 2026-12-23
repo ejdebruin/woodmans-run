@@ -28,6 +28,58 @@ DEFAULTS = {
     "panko": "panko bread crumbs",
     "nonstick spray": "cooking spray",
     "non stick spray": "cooking spray",
+    "evoo": "extra virgin olive oil",
+    "heavy cream": "heavy whipping cream",
+    "caster sugar": "superfine sugar",
+    "castor sugar": "superfine sugar",
+    "bicarb soda": "baking soda",
+    # The spice aisle often labels dried herbs by the form in the jar.
+    "dried oregano": "oregano leaves",
+    "dried oregano leaves": "oregano leaves",
+    "dried basil": "basil leaves",
+    "dried basil leaves": "basil leaves",
+    "dried thyme": "thyme leaves",
+    "dried thyme leaves": "thyme leaves",
+    "dried rosemary": "rosemary leaves",
+    "dried rosemary leaves": "rosemary leaves",
+    "dried parsley": "parsley flakes",
+    "dried parsley flakes": "parsley flakes",
+    "dried dill": "dill weed",
+    "dried dill weed": "dill weed",
+    "dried bay leaves": "bay leaves",
+    "red pepper flakes": "crushed red pepper flakes",
+    "red chili flakes": "crushed red pepper flakes",
+    "red chilli flakes": "crushed red pepper flakes",
+    "red chili pepper flakes": "crushed red pepper flakes",
+    "red chilli pepper flakes": "crushed red pepper flakes",
+    "crushed red chili flakes": "crushed red pepper flakes",
+    "crushed red chilli flakes": "crushed red pepper flakes",
+    "chili flakes": "crushed red pepper flakes",
+    "chilli flakes": "crushed red pepper flakes",
+    "crushed red pepper": "crushed red pepper flakes",
+    # Recipe names and common US grocery names.
+    "sun dried tomatoes": "sun dried tomatoes",
+    "sundried tomatoes": "sun dried tomatoes",
+    "sun dried tomatoes packed in oil": "sun dried tomatoes in oil",
+    "spring onion": "green onion",
+    "spring onions": "green onions",
+    "fresh coriander": "cilantro",
+    "coriander leaves": "cilantro",
+    "fresh coriander leaves": "cilantro",
+    "courgette": "zucchini",
+    "courgettes": "zucchini",
+    "aubergine": "eggplant",
+    "aubergines": "eggplant",
+    "rocket": "arugula",
+    "rocket leaves": "arugula",
+    "chicken breast halves": "chicken breast",
+    "boneless chicken breast halves": "boneless chicken breast",
+    "skinless chicken breast halves": "skinless chicken breast",
+    "boneless skinless chicken breast halves": "boneless skinless chicken breast",
+    "skinless boneless chicken breast halves": "boneless skinless chicken breast",
+    "skinless boneless chicken breast": "boneless skinless chicken breast",
+    "skinless boneless chicken breasts": "boneless skinless chicken breasts",
+    "skinless boneless chicken thighs": "boneless skinless chicken thighs",
 }
 
 # Prefer a complete known name over a shorter substring. Only discard a
@@ -96,7 +148,7 @@ def shopping_item(raw, query):
     if re.fullmatch(r"(?:a )?neutral (?:flavou?red |tasting )?(?:cooking )?oil", key):
         key = "neutral oil"
     replacement = DEFAULTS.get(key)
-    if replacement:
+    if replacement and replacement != item["query"]:
         item["query"] = replacement
         # Preserve the recipe wording for editing and show the actual shopping
         # term, with its original amount, on the checklist and offline copy.
@@ -167,8 +219,9 @@ def parse_recipe(text, *, merge=True, cleanup=False):
 
 
 def tokens(text):
+    text = re.sub(r"\bsundried\b", "sun dried", text.lower())
     return {re.sub(r"(?<=o)es$|(?<=[^s])s$", "", word)
-            for word in re.findall(r"\w+", text.lower()) if word not in {"fresh", "of", "and"}}
+            for word in re.findall(r"\w+", text) if word not in {"fresh", "of", "and"}}
 
 
 def rank(query, products):
@@ -176,6 +229,11 @@ def rank(query, products):
     want = tokens(query)
     def score(item):
         words = tokens(item["name"])
+        # Spice jars often end at "Crushed Red Pepper". Keep the other
+        # words mandatory so ground pepper and fresh peppers don't qualify.
+        if query == "crushed red pepper flakes" and re.search(
+                r"\bcrushed red pepper$", item["name"], re.I):
+            words.add("flake")
         return len(want - words), words != want
 
     products = sorted(products, key=score)[:6]

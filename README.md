@@ -49,6 +49,8 @@ Cleanup and store searches both prefer the first alternative. For example, “fr
 
 The app converts generic terms to shopping defaults. For example, “neutral oil” becomes “vegetable oil”, “flour” becomes “all-purpose flour”, and “sugar” becomes “granulated sugar”. Specific choices like avocado oil and brown sugar stay unchanged. The mappings live in `ingredients.py`.
 
+Cleanup also translates recipe wording into common grocery names. For example, “skinless boneless chicken breast halves” becomes “boneless skinless chicken breast” and “dried oregano” becomes “oregano leaves”. The app recognizes spice jars labeled “Crushed Red Pepper” when you ask for red pepper flakes.
+
 The server caches ingredient names from [TheMealDB](https://www.themealdb.com/api.php) for its lifetime. A small built-in pantry works if the catalog is unavailable. Suggestions run in your browser. Only recipe searches send the dish name to TheMealDB. The integration uses the development key by default. For deployment, review [the service terms](https://www.themealdb.com/terms_of_use.php) and configure `MEALDB_KEY` on the server.
 
 Matching is a suggestion based on the product title and store ranking. The app does not validate dietary restrictions, inventory, or current placement.
